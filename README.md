@@ -1,3 +1,7 @@
+# Nexa Machine
+
+> **Development status (2026-11-29):** The repository contains Nexa OS 2.32 recovery telemetry and 2.31 guarded allocation recovery. Platform work is in progress; do not treat a successful core compile as proof of signed, installable platform releases. The current validation checklist is in [Release validation](docs/RELEASE_VALIDATION.md).
+
 # Nexa OS 2.32 — Recovery telemetry
 
 - Exposed counters for recovery attempts, successes, and failures.
@@ -70,7 +74,7 @@ Nexa is being designed around a portable C++20 VM/kernel core, so users can choo
 
 Nexa Machine is an educational C++20 virtual machine and OS-kernel simulator. It is not a hypervisor or a standalone bootable operating system.
 
-**Current development milestone: Nexa OS 2.26.0**
+**Current development milestone: Nexa OS 2.32 (recovery telemetry).** The README history includes newer features than some earlier milestone summaries; see the current cross-platform frontend/recovery status and release validation checklist.
 
 Current kernel capabilities include:
 - Isolated guest processes with demand-paged virtual memory, TLB simulation, LRU replacement and optional disk-backed swap.
