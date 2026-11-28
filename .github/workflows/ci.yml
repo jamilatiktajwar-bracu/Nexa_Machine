@@ -26,7 +26,7 @@ jobs:
         if: runner.os == 'macOS'
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.12.1'
+          version: '6.10.2'
           host: mac
           target: desktop
           arch: clang_64
@@ -35,12 +35,11 @@ jobs:
         if: runner.os == 'Windows'
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.12.1'
+          version: '6.10.2'
           host: windows
           target: desktop
           arch: win64_msvc2022_64
           cache: true
-          aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
       - name: Install OpenSSL (Windows)
         if: runner.os == 'Windows'
         run: vcpkg install openssl:x64-windows
@@ -69,6 +68,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export QT_QPA_PLATFORM=offscreen
           gui="./build/nexa_gui.app/Contents/MacOS/nexa_gui"
           test -x "$gui"
           for attempt in 1 2; do
@@ -202,6 +202,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export QT_QPA_PLATFORM=offscreen
           pkg="$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
           test -n "$pkg"
           mkdir -p package-install
@@ -321,9 +322,9 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -accel off
           emulator-boot-timeout: 900
-          cores: 4
-          ram-size: 4096
-          heap-size: 512
+          cores: 2
+          ram-size: 2048
+          heap-size: 256
           disable-animations: true
           script: bash ci/android-emulator.sh instrumentation
       - name: Upload Android instrumentation diagnostics
