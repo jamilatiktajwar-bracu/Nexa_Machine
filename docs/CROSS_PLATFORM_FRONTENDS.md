@@ -57,3 +57,8 @@ cmake --build build-core --target nexa_vm_core
 ## CI coverage
 
 GitHub Actions configures and builds the Qt desktop target and runs CTest on Linux, Windows and macOS. The macOS job also cross-compiles the iOS core and builds the SwiftUI app for the iOS simulator. The Linux job cross-compiles the Android JNI library and assembles the Compose debug APK. Consult the latest workflow run for actual platform-by-platform outcomes; a core-only cross-build does not prove that the complete native app builds.
+
+
+## Release gate follow-up
+
+Use [Release validation](RELEASE_VALIDATION.md) as the evidence checklist for release candidates. In particular, CI launch-smoke tests are process-liveness checks and are not full interactive GUI acceptance tests; Android emulator tests do not prove physical-device compatibility; and iOS core cross-compilation does not establish signed archive or App Store readiness. Report each of those separately.
