@@ -221,7 +221,27 @@ const int expectedGroupStatus = 85;
         std::cerr<<"multi-disk restart recovery was not atomic\\n";return 1;
     }
 
+    // Reject unsupported journal versions and trailing untrusted records.
+    const auto malformedJournal = root / "malformed.journal";
+    for (const std::string fixture : {
+            "NEXA_SNAPSHOT_JOURNAL 2\\nPREPARED\\n0\\n",
+            "NEXA_SNAPSHOT_JOURNAL 1\\nCOMMITTED\\n0\\nEXTRA\\n"}) {
+        write(malformedJournal, fixture);
+        bool rejected = false;
+        try {
+            nexa::snapshot::JournalPhase malformedPhase{};
+            (void)nexa::snapshot::readJournal(malformedJournal, malformedPhase);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        if (!rejected) {
+            std::cerr << "malformed journal was accepted\\n";
+            return 1;
+        }
+    }
+    fs::remove(malformedJournal);
+
     fs::remove_all(root);
-    std::cout << "Snapshot journal subprocess recovery tests passed\n";
+    std::cout << "Snapshot journal subprocess recovery tests passed\\n";
     return 0;
 }
