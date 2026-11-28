@@ -24,7 +24,29 @@ case "$MODE" in
     }
     adb shell input keyevent KEYCODE_WAKEUP || true
     adb shell wm dismiss-keyguard || true
-    gradle -p mobile/android connectedDebugAndroidTest
+    # Gradle's connected test install can occasionally race emulator Package
+    # Manager readiness. Retry once with a fresh adb connection and capture
+    # device diagnostics before surfacing the final failure.
+    test_attempt=1
+    while [ "$test_attempt" -le 2 ]; do
+      if gradle --no-daemon -p mobile/android connectedDebugAndroidTest; then
+        break
+      fi
+      if [ "$test_attempt" -eq 2 ]; then
+        mkdir -p mobile/android/app/build/diagnostics
+        adb logcat -d -t 2500 > mobile/android/app/build/diagnostics/instrumentation-install-failure.log 2>&1 || true
+        adb shell dumpsys package > mobile/android/app/build/diagnostics/package-manager-failure.txt 2>&1 || true
+        adb shell df -h > mobile/android/app/build/diagnostics/storage-failure.txt 2>&1 || true
+        adb shell free -m > mobile/android/app/build/diagnostics/memory-failure.txt 2>&1 || true
+        exit 1
+      fi
+      echo "Android connected tests failed on attempt $test_attempt; restarting adb and retrying once."
+      adb kill-server || true
+      adb start-server
+      adb wait-for-device
+      sleep 10
+      test_attempt=$((test_attempt + 1))
+    done
 
     # The OS-level force-stop is host-driven after instrumentation exits.
     # Running am force-stop from inside an instrumentation test can kill the
