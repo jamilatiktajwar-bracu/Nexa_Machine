@@ -224,8 +224,8 @@ const int expectedGroupStatus = 85;
     // Reject unsupported journal versions and trailing untrusted records.
     const auto malformedJournal = root / "malformed.journal";
     for (const std::string fixture : {
-            "NEXA_SNAPSHOT_JOURNAL 2\nPREPARED\n0\n",
-            "NEXA_SNAPSHOT_JOURNAL 1\nCOMMITTED\n0\nEXTRA\n"}) {
+            "NEXA_SNAPSHOT_JOURNAL 2\\nPREPARED\\n0\\n",
+            "NEXA_SNAPSHOT_JOURNAL 1\\nCOMMITTED\\n0\\nEXTRA\\n"}){
         write(malformedJournal, fixture);
         bool rejected = false;
         try {
