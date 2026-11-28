@@ -1,0 +1,47 @@
+# Release validation and readiness checklist
+
+Last updated: 2026-11-29
+
+This checklist separates source-level features, automated CI evidence, and release-signing evidence. A green test suite is not equivalent to a signed release or a real-device installation.
+
+## Required gates
+
+### 1. Portable core
+- [ ] Configure with host tools and GUI disabled.
+- [ ] Build `nexa_vm_core` with each supported compiler/toolchain.
+- [ ] Run CTest and record the exact commit SHA, platform, compiler, and test summary.
+- [ ] Confirm no desktop-only dependency is pulled into the core target.
+
+### 2. Desktop matrix
+- [ ] Linux: configure/build with Qt Widgets required; CTest; two GUI launch/termination smoke attempts under a virtual display; staged install; package archive contents.
+- [ ] Windows: configure/build with Qt; CTest; deploy Qt runtime; two GUI launch/termination attempts; staged install; ZIP content checks.
+- [ ] macOS: configure/build with Qt; CTest; two GUI launch/termination attempts; staged install; package archive checks.
+- [ ] Verify the staged CLI and GUI are executable/launchable, not merely present in the archive.
+
+### 3. Mobile build and lifecycle
+- [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, instrumentation smoke, install/launch, force-stop and relaunch recovery.
+- [ ] iOS: simulator app build and launch smoke; test terminate/relaunch persistence; archive with signing configured separately.
+- [ ] Record signing identity, provisioning profile, bundle identifier, and artifact SHA-256 for signed deliverables. Never report signed artifacts unless the signing job completed and the signature was inspected.
+
+### 4. Recovery and storage integrity
+- [ ] VM-plus-disk snapshot bundle: verify manifest version, file lengths, and checksums before applying.
+- [ ] Fault injection: corrupt manifest, checksum, truncated state, missing disk, and mismatched attached-device set; assert restore fails without changing the live session.
+- [ ] Rollback test: inject failure after VM state apply and after disk copy; verify both VM and disk return to pre-restore state.
+- [ ] Crash-consistency boundary: kill the process at each documented restore phase and verify restart behavior. Power-loss durability is not claimed unless tested with durable writes and an appropriate test harness.
+- [ ] Repeated save/restore cycles; test both first restore and a second restore from the same checkpoint.
+
+### 5. Release artifacts
+- [ ] Clean build from a fresh checkout.
+- [ ] Package listing and install/launch verification on the target OS.
+- [ ] SHA-256 checksum generation and verification after artifact upload/download.
+- [ ] SBOM/dependency inventory and license notices included.
+- [ ] Release notes enumerate known limitations and supported host/architecture combinations.
+- [ ] Signing, notarization, and store submission are separately verified where applicable.
+
+## Evidence record
+
+For each gate, capture the workflow URL and result, commit SHA, artifact name, checksum, and test log. Keep this record attached to the release candidate. Use **Not run**, **Blocked**, **Failed**, or **Passed**—do not turn missing evidence into a pass.
+
+## Known scope boundary
+
+Nexa Machine is a portable educational VM and OS-kernel simulator, not a hardware hypervisor or bootable production OS. FNV-1a snapshot checksums detect accidental corruption but are not authentication. GUI smoke tests and simulator/emulator tests do not replace testing on physical devices. Mobile release signing and platform store readiness must be verified independently.
