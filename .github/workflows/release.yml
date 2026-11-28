@@ -123,6 +123,28 @@ jobs:
           else
             (cd release && sha256sum -c SHA256SUMS)
           fi
+      - name: Launch extracted macOS app bundle twice
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export QT_QPA_PLATFORM=offscreen
+          app_bundle="$(find release-install -type d -name 'nexa_gui.app' -print -quit)"
+          test -n "$app_bundle"
+          app="$app_bundle/Contents/MacOS/nexa_gui"
+          test -x "$app"
+          test -f "$app_bundle/Contents/Info.plist"
+          for attempt in 1 2; do
+            "$app" > "$RUNNER_TEMP/nexa-release-gui.log" 2>&1 &
+            pid=$!
+            sleep 5
+            if ! kill -0 "$pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/nexa-release-gui.log"
+              exit 1
+            fi
+            kill "$pid"
+            wait "$pid" || true
+          done
       - name: Extract and execute packaged release CLI (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -225,13 +247,11 @@ jobs:
         run: gradle -p mobile/android assembleDebug -PnexaVersionName="$NEXA_VERSION_NAME" -PnexaVersionCode="$NEXA_VERSION_CODE"
       - name: Android release APK install and force-stop smoke
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 34
           target: default
           arch: x86_64
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -accel off
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data
           emulator-boot-timeout: 900
           cores: 4
           ram-size: 4096
