@@ -147,9 +147,9 @@ jobs:
           $archive = [System.IO.Compression.ZipFile]::OpenRead($pkg.FullName)
           try {
             $items = $archive.Entries | ForEach-Object { $_.FullName }
-            if (-not ($items | Where-Object { $_ -match '(^|/)bin/nexa\\.exe$' })) { throw 'CLI executable missing' }
-            if (-not ($items | Where-Object { $_ -match '(^|/)bin/nexa_gui\\.exe$' })) { throw 'GUI executable missing' }
-            if (-not ($items | Where-Object { $_ -match 'libcrypto.*\\.dll$' })) { throw 'OpenSSL runtime DLL missing' }
+            if (-not ($items | Where-Object { $_ -match '(^|/)bin/nexa\.exe$' })) { throw 'CLI executable missing' }
+            if (-not ($items | Where-Object { $_ -match '(^|/)bin/nexa_gui\.exe$' })) { throw 'GUI executable missing' }
+            if (-not ($items | Where-Object { $_ -match 'libcrypto.*\.dll$' })) { throw 'OpenSSL runtime DLL missing' }
           } finally {
             $archive.Dispose()
           }
