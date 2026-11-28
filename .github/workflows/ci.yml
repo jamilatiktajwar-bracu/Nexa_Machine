@@ -314,17 +314,15 @@ jobs:
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
       - name: Android instrumented tests
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 34
           target: default
           arch: x86_64
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -accel off
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data
           emulator-boot-timeout: 900
-          cores: 2
-          ram-size: 2048
-          heap-size: 256
+          cores: 4
+          ram-size: 4096
+          heap-size: 512
           disable-animations: true
           script: bash ci/android-emulator.sh instrumentation
       - name: Upload Android instrumentation diagnostics
