@@ -2,6 +2,7 @@ name: C++ build and tests
 on:
   push:
   pull_request:
+  workflow_dispatch:
 concurrency:
   group: nexa-ci-${{ github.ref }}
   cancel-in-progress: true
