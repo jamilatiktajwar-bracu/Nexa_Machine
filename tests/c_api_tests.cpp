@@ -88,6 +88,7 @@ std::cerr<<"[CAPI] save failpoint2 begin\\n";const int saveFailpointTwoResult=ne
     assert(manifest&&magic=="NEXA_BUNDLE"&&version==2&&kind=="VM");
     manifest>>kind>>device>>std::quoted(diskRelative)>>diskSize>>diskHash;std::cerr<<"[CAPI] legacy manifest disk parse kind="<<kind<<" device="<<device<<"\\n";
     assert(manifest&&kind=="DISK"&&device==0);
+    // Windows cannot replace or delete this manifest while the reader handle is open.
     manifest.close();
     if (manifest.fail()) { std::cerr<<"[CAPI] failed closing legacy manifest input\\n"; return 28; }
     std::cerr<<"[CAPI] legacy manifest input closed before replacement\\n";

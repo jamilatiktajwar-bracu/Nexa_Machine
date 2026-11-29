@@ -88,6 +88,7 @@ int main() {
                          std::istreambuf_iterator<char>());
     if (manifestInput.bad() || original.empty())
         return fail("could not read the valid snapshot manifest");
+    // Close the Windows file handle before malformed fixtures replace manifest.txt.
     manifestInput.close();
     if (manifestInput.fail())
         return fail("could not close the valid snapshot manifest before replacement");
