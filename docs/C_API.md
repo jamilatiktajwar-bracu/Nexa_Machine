@@ -24,7 +24,7 @@ Link the same static core into a native C++ JNI layer. Kotlin/Compose calls a na
 - The C API is synchronous and not thread-safe. Serialize calls per context.
 - Use bounded `nexa_session_run` budgets or repeated `nexa_session_step` calls.
 - Guest RAM access is checked by the VM and errors are returned.
-- Snapshots store VM execution state, not disk images or workspace profiles.
+- The single-VM `nexa_snapshot_save` / `nexa_snapshot_load` APIs store execution state only; use `nexa_snapshot_save_bundle` / `nexa_snapshot_restore_bundle` to include attached disk images. Workspace profiles are not included.
 - SwiftUI/iOS and Jetpack Compose/Android frontends are implemented prototypes. CI builds simulator/emulator artifacts, but signing, store delivery, and physical-device validation are separate release gates.
 
 
