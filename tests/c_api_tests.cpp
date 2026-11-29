@@ -32,7 +32,7 @@ nexa_snapshot_test_set_save_failpoint(2);assert(nexa_snapshot_save_bundle(c,gues
     std::filesystem::copy_file(std::filesystem::path(bundleDir)/vmRelative,vmSnapshot,std::filesystem::copy_options::overwrite_existing);
     std::filesystem::copy_file(std::filesystem::path(bundleDir)/diskRelative,std::filesystem::path(bundleDir)/"device-0.disk",std::filesystem::copy_options::overwrite_existing);
     const auto manifestTemp=std::filesystem::path(bundleDir)/"manifest.txt.tmp";
-    {std::ofstream legacy(manifestTemp,std::ios::trunc);assert(legacy);legacy<<"NEXA_BUNDLE 1\\nVM "<<vmSize<<" "<<vmHash<<"\\nDISK "<<device<<" "<<diskSize<<" "<<diskHash<<"\\n";legacy.flush();assert(legacy);}
+    {std::ofstream legacy(manifestTemp,std::ios::trunc);assert(legacy);legacy<<"NEXA_BUNDLE 1\nVM "<<vmSize<<" "<<vmHash<<"\nDISK "<<device<<" "<<diskSize<<" "<<diskHash<<"\n";legacy.flush();assert(legacy);}
     std::filesystem::remove(std::filesystem::path(bundleDir)/"manifest.txt");
     std::filesystem::rename(manifestTemp,std::filesystem::path(bundleDir)/"manifest.txt");
 }
