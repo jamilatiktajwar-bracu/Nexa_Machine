@@ -24,10 +24,10 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Record signing identity, provisioning profile, bundle identifier, and artifact SHA-256 for signed deliverables. Never report signed artifacts unless the signing job completed and the signature was inspected.
 
 ### 4. Recovery and storage integrity
-- [ ] VM-plus-disk snapshot bundle: verify manifest version, file lengths, and checksums before applying.
+- [ ] VM-plus-disk snapshot bundle: verify manifest version, file lengths, and checksums before applying. New version-2 saves publish immutable generation payloads and atomically switch the manifest only after every payload is durable; retain version-1 read compatibility.
 - [ ] Fault injection: corrupt manifest, checksum, truncated state, missing disk, and mismatched attached-device set; assert restore fails without changing the live session.
 - [ ] Rollback test: inject failure after VM state apply and after disk copy; verify both VM and disk return to pre-restore state. C API regression tests also assert that restore diagnostics report `RESTORE_FAILED` rather than preserving a successful preflight recovery status.
-- [ ] Crash-consistency boundary: the C API/mobile restore path uses a coordinated transaction journal and subprocess crash/restart tests; the Qt GUI bundle path still uses in-process rollback only. Keep those guarantees distinct. Power-loss durability is not claimed unless tested with durable writes and an appropriate test harness.
+- [ ] Crash-consistency boundary: C API/mobile snapshot saves publish an immutable generation and atomic manifest commit point; restore uses a coordinated transaction journal and subprocess crash/restart tests; the Qt GUI bundle path still uses in-process rollback only. Keep those guarantees distinct. Power-loss durability is not claimed unless tested with durable writes and an appropriate test harness.
 - [ ] Repeated save/restore cycles; the desktop CI matrix now repeats the snapshot journal and C API crash-recovery tests three times per OS. Review the run result and test logs before marking this passed.
 
 ### 5. Release artifacts

@@ -4,6 +4,8 @@
 #include "nexa/virtual_disk.hpp"
 #include "nexa/snapshot_journal.hpp"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <cstdlib>
 #include <deque>
@@ -20,6 +22,7 @@ struct NexaContext {nexa::GuestDiskQueue diskQueue;std::map<uint64_t,DiskRequest
 namespace {
 #ifdef NEXA_ENABLE_TEST_HOOKS
 int snapshotRestoreFailpoint = 0;
+int snapshotSaveFailpoint = 0;
 #endif
 constexpr size_t MaxDiskRequestHistory = 4096;
 void rememberDiskRequest(NexaContext* c, const DiskRequest& request) {
@@ -42,6 +45,124 @@ void rememberDiskRequest(NexaContext* c, const DiskRequest& request) {
 template<class F>int guard(NexaContext*c,F&&fn){if(!c)return -1;try{fn();c->error.clear();return 0;}catch(const std::exception&e){c->error=e.what();return -1;}catch(...){c->error="Unknown Nexa error";return -1;}}
 std::string session(NexaContext*c,uint64_t id){auto it=c->ids.find(id);if(it==c->ids.end())throw std::out_of_range("Unknown C API session handle");return it->second;}
 uint64_t checksumFile(const std::filesystem::path& path){std::ifstream in(path,std::ios::binary);if(!in)throw std::runtime_error("Cannot open snapshot file for checksum: "+path.string());uint64_t hash=14695981039346656037ull;char buffer[8192];while(in){in.read(buffer,sizeof(buffer));for(std::streamsize i=0;i<in.gcount();++i){hash^=static_cast<unsigned char>(buffer[i]);hash*=1099511628211ull;}}if(!in.eof())throw std::runtime_error("Snapshot checksum read failed");return hash;}
+struct SnapshotDiskRecord {
+    std::filesystem::path file;
+    std::uintmax_t size{};
+    std::uint64_t checksum{};
+};
+struct SnapshotBundleRecord {
+    unsigned version{};
+    std::filesystem::path vmFile;
+    std::uintmax_t vmSize{};
+    std::uint64_t vmChecksum{};
+    std::map<std::uint32_t, SnapshotDiskRecord> disks;
+};
+
+std::filesystem::path resolveGenerationPayload(const std::filesystem::path& directory,
+                                               const std::string& relativeText) {
+    const std::filesystem::path relative(relativeText);
+    if (relative.empty() || relative.is_absolute() || relative.has_root_path() ||
+        relative.lexically_normal() != relative)
+        throw std::runtime_error("Snapshot manifest contains an unsafe payload path");
+    auto component = relative.begin();
+    if (component == relative.end() || *component != "generations")
+        throw std::runtime_error("Snapshot payload is outside the generations directory");
+    ++component;
+    if (component == relative.end() || !component->string().starts_with("gen-"))
+        throw std::runtime_error("Snapshot generation identifier is invalid");
+    ++component;
+    if (component == relative.end()) throw std::runtime_error("Snapshot payload filename is missing");
+    ++component;
+    if (component != relative.end()) throw std::runtime_error("Snapshot payload path has unexpected components");
+
+    const auto canonicalRoot = std::filesystem::weakly_canonical(directory);
+    const auto resolved = std::filesystem::weakly_canonical(directory / relative);
+    const auto beneathRoot = resolved.lexically_relative(canonicalRoot);
+    if (beneathRoot.empty() || beneathRoot.is_absolute() ||
+        *beneathRoot.begin() == "..")
+        throw std::runtime_error("Snapshot payload resolves outside its bundle directory");
+    return resolved;
+}
+
+SnapshotBundleRecord readSnapshotBundleManifest(const std::filesystem::path& directory,
+                                                const std::filesystem::path& legacyVmPath) {
+    std::ifstream manifest(directory / "manifest.txt");
+    std::string magic, kind;
+    SnapshotBundleRecord result;
+    manifest >> magic >> result.version;
+    if (!manifest || magic != "NEXA_BUNDLE" ||
+        (result.version != 1 && result.version != 2))
+        throw std::runtime_error("Invalid snapshot manifest header");
+
+    manifest >> kind;
+    if (!manifest || kind != "VM") throw std::runtime_error("Invalid VM snapshot manifest record");
+    if (result.version == 1) {
+        manifest >> result.vmSize >> result.vmChecksum;
+        result.vmFile = legacyVmPath;
+    } else {
+        std::string vmRelative;
+        manifest >> std::quoted(vmRelative) >> result.vmSize >> result.vmChecksum;
+        if (manifest) result.vmFile = resolveGenerationPayload(directory, vmRelative);
+    }
+    if (!manifest) throw std::runtime_error("Invalid VM snapshot manifest record");
+
+    while (manifest >> kind) {
+        if (kind != "DISK") throw std::runtime_error("Unknown snapshot manifest record");
+        std::uint32_t device = 0;
+        SnapshotDiskRecord entry;
+        manifest >> device;
+        if (result.version == 1) {
+            manifest >> entry.size >> entry.checksum;
+            entry.file = directory / (std::string("device-") + std::to_string(device) + ".disk");
+        } else {
+            std::string diskRelative;
+            manifest >> std::quoted(diskRelative) >> entry.size >> entry.checksum;
+            if (manifest) entry.file = resolveGenerationPayload(directory, diskRelative);
+        }
+        if (!manifest || result.disks.contains(device))
+            throw std::runtime_error("Invalid or duplicate disk manifest entry");
+        result.disks.emplace(device, std::move(entry));
+    }
+    if (manifest.bad()) throw std::runtime_error("Failed reading snapshot manifest");
+    return result;
+}
+
+std::string createSnapshotGenerationId() {
+    static std::atomic<std::uint64_t> sequence{0};
+    const auto ticks = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    std::ostringstream value;
+    value << "gen-" << std::setw(20) << std::setfill('0') << ticks
+          << "-" << sequence.fetch_add(1, std::memory_order_relaxed);
+    return value.str();
+}
+
+void pruneSnapshotGenerations(const std::filesystem::path& directory,
+                              const std::filesystem::path& activeGeneration) noexcept {
+    try {
+        const auto root = directory / "generations";
+        if (!std::filesystem::exists(root)) return;
+        std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> entries;
+        for (const auto& entry : std::filesystem::directory_iterator(root)) {
+            if (entry.is_directory() && entry.path().filename().string().starts_with("gen-"))
+                entries.emplace_back(entry.last_write_time(), entry.path());
+        }
+        std::sort(entries.begin(), entries.end(), [](const auto& left, const auto& right) {
+            return left.first > right.first;
+        });
+        std::size_t previousKept = 0;
+        for (const auto& [modified, path] : entries) {
+            (void)modified;
+            if (path == activeGeneration) continue;
+            if (previousKept++ == 0) continue; // Retain one previous generation as a recovery point.
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+        nexa::snapshot::syncDirectory(root);
+    } catch (...) {
+        // Pruning is best-effort and happens only after the new manifest commits.
+    }
+}
 NexaSessionState state(nexa::SessionState s){switch(s){case nexa::SessionState::Ready:return NEXA_READY;case nexa::SessionState::Running:return NEXA_RUNNING;case nexa::SessionState::Paused:return NEXA_PAUSED;case nexa::SessionState::Stopped:return NEXA_STOPPED;case nexa::SessionState::Halted:return NEXA_HALTED;case nexa::SessionState::Faulted:return NEXA_FAULTED;}return NEXA_FAULTED;}
 }
 extern "C" {
@@ -95,16 +216,94 @@ int nexa_disk_request_error(NexaContext*c,uint64_t request,char*out,size_t capac
 
 #ifdef NEXA_ENABLE_TEST_HOOKS
 void nexa_snapshot_test_set_failpoint(int failpoint){snapshotRestoreFailpoint=failpoint;}
+void nexa_snapshot_test_set_save_failpoint(int failpoint){snapshotSaveFailpoint=failpoint;}
 #endif
 
-int nexa_snapshot_save_bundle(NexaContext*c,uint64_t id,const char*vmPath,const char*diskDirectory){return guard(c,[&]{if(!vmPath||!*vmPath||!diskDirectory||!*diskDirectory)throw std::invalid_argument("Snapshot paths must not be empty");auto key=session(c,id);auto&vm=c->sessions.machine(key);auto pi=c->diskPaths.find(id);if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second)c->disks.at(id).at(device)->flush();const auto dir=std::filesystem::path(diskDirectory);std::filesystem::create_directories(dir);const auto vmFile=std::filesystem::path(vmPath);const auto tempVm=std::filesystem::path(std::string(vmPath)+".tmp");vm.saveState(tempVm.string());std::map<uint32_t,std::filesystem::path> diskFiles;if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){auto target=dir/(std::string("device-")+std::to_string(device)+".disk");auto temp=std::filesystem::path(target.string()+".tmp");std::filesystem::copy_file(path,temp,std::filesystem::copy_options::overwrite_existing);diskFiles.emplace(device,temp);}std::ofstream manifest(dir/"manifest.txt.tmp",std::ios::trunc);if(!manifest)throw std::runtime_error("Cannot create snapshot manifest");manifest<<"NEXA_BUNDLE 1\nVM "<<std::filesystem::file_size(tempVm)<<" "<<checksumFile(tempVm)<<"\n";for(const auto&[device,temp]:diskFiles)manifest<<"DISK "<<device<<" "<<std::filesystem::file_size(temp)<<" "<<checksumFile(temp)<<"\n";manifest.close();if(!manifest)throw std::runtime_error("Failed writing snapshot manifest");std::filesystem::copy_file(tempVm,vmFile,std::filesystem::copy_options::overwrite_existing);std::filesystem::remove(tempVm);for(const auto&[device,temp]:diskFiles){auto target=dir/(std::string("device-")+std::to_string(device)+".disk");std::filesystem::copy_file(temp,target,std::filesystem::copy_options::overwrite_existing);std::filesystem::remove(temp);}std::filesystem::copy_file(dir/"manifest.txt.tmp",dir/"manifest.txt",std::filesystem::copy_options::overwrite_existing);std::filesystem::remove(dir/"manifest.txt.tmp");});}
+int nexa_snapshot_save_bundle(NexaContext*c,uint64_t id,const char*vmPath,const char*diskDirectory){
+return guard(c,[&]{
+    if(!vmPath||!*vmPath||!diskDirectory||!*diskDirectory)
+        throw std::invalid_argument("Snapshot paths must not be empty");
+    auto key=session(c,id);
+    auto&vm=c->sessions.machine(key);
+    auto pi=c->diskPaths.find(id);
+    if(pi!=c->diskPaths.end())
+        for(const auto&[device,path]:pi->second) c->disks.at(id).at(device)->flush();
+
+    const auto dir=std::filesystem::path(diskDirectory);
+    const auto generations=dir/"generations";
+    std::filesystem::create_directories(generations);
+    nexa::snapshot::syncDirectory(dir);
+    const auto generationId=createSnapshotGenerationId();
+    const auto generationDir=generations/generationId;
+    if(!std::filesystem::create_directory(generationDir))
+        throw std::runtime_error("Cannot create unique snapshot generation directory");
+    nexa::snapshot::syncDirectory(generations);
+
+    const auto vmRelative=std::filesystem::path("generations")/generationId/"session.vm";
+    const auto vmFile=dir/vmRelative;
+    const auto tempVm=std::filesystem::path(vmFile.string()+".tmp");
+    vm.saveState(tempVm.string());
+    nexa::snapshot::syncFile(tempVm);
+    nexa::snapshot::publishFileAtomically(tempVm,vmFile);
+
+    struct PendingDisk {
+        std::filesystem::path relative;
+        std::filesystem::path file;
+    };
+    std::map<std::uint32_t,PendingDisk> diskFiles;
+    if(pi!=c->diskPaths.end()) {
+        for(const auto&[device,path]:pi->second) {
+            const auto relative=std::filesystem::path("generations")/generationId/
+                (std::string("device-")+std::to_string(device)+".disk");
+            const auto target=dir/relative;
+            const auto temp=std::filesystem::path(target.string()+".tmp");
+            std::filesystem::copy_file(path,temp,std::filesystem::copy_options::overwrite_existing);
+            nexa::snapshot::syncFile(temp);
+            nexa::snapshot::publishFileAtomically(temp,target);
+            diskFiles.emplace(device,PendingDisk{relative,target});
+        }
+    }
+    nexa::snapshot::syncDirectory(generationDir);
+
+#ifdef NEXA_ENABLE_TEST_HOOKS
+    if(snapshotSaveFailpoint==1)
+        throw std::runtime_error("Injected snapshot save failure before manifest publication");
+#endif
+
+    const auto manifestTemp=dir/"manifest.txt.tmp";
+    std::ofstream manifest(manifestTemp,std::ios::trunc);
+    if(!manifest) throw std::runtime_error("Cannot create snapshot manifest");
+    manifest<<"NEXA_BUNDLE 2\nVM "<<std::quoted(vmRelative.generic_string())<<" "
+            <<std::filesystem::file_size(vmFile)<<" "<<checksumFile(vmFile)<<"\n";
+    for(const auto&[device,disk]:diskFiles)
+        manifest<<"DISK "<<device<<" "<<std::quoted(disk.relative.generic_string())<<" "
+                <<std::filesystem::file_size(disk.file)<<" "<<checksumFile(disk.file)<<"\n";
+    manifest.flush();
+    if(!manifest) throw std::runtime_error("Failed writing snapshot manifest");
+    manifest.close();
+    if(!manifest) throw std::runtime_error("Failed closing snapshot manifest");
+    nexa::snapshot::syncFile(manifestTemp);
+
+#ifdef NEXA_ENABLE_TEST_HOOKS
+    if(snapshotSaveFailpoint==2)
+        throw std::runtime_error("Injected snapshot save failure after staging manifest");
+#endif
+
+    // The manifest rename is the single commit point. Before it, the old
+    // manifest still references its immutable generation; after it, every
+    // referenced payload has already been flushed and published.
+    nexa::snapshot::publishFileAtomically(manifestTemp,dir/"manifest.txt");
+    nexa::snapshot::syncDirectory(dir);
+    pruneSnapshotGenerations(dir,generationDir);
+});
+}
 int nexa_snapshot_recover_bundle(NexaContext*c,uint64_t id,const char*vmPath,const char*diskDirectory){
 if(!c)return -1;
 std::memset(&c->recoveryReport,0,sizeof(c->recoveryReport));
 c->recoveryReport.attempted=1;
 std::string phase="UNKNOWN", affected=vmPath?vmPath:"";
 if(diskDirectory&&*diskDirectory){const auto rollback=std::filesystem::path(std::string(diskDirectory)+".rollback");const auto journal=rollback/"transaction.journal";if(std::filesystem::exists(journal)){try{nexa::snapshot::JournalPhase p{};auto entries=nexa::snapshot::readJournal(journal,p);phase=p==nexa::snapshot::JournalPhase::Prepared?"PREPARED":"COMMITTED";if(!entries.empty())affected=entries.front().target.string();}catch(...){phase="CORRUPT";affected=journal.string();}}}
-const int result=guard(c,[&]{if(!vmPath||!*vmPath||!diskDirectory||!*diskDirectory)throw std::invalid_argument("Recovery paths must not be empty");auto key=session(c,id);auto&vm=c->sessions.machine(key);const auto rollbackDir=std::filesystem::path(std::string(diskDirectory)+".rollback");const auto coordinator=rollbackDir/"transaction.journal";const auto committedMarker=std::filesystem::path(std::string(diskDirectory)+".nexa-committed");if(std::filesystem::exists(committedMarker)){std::ifstream marker(committedMarker);std::string magic;unsigned version=0;marker>>magic>>version;if(!marker||magic!="NEXA_BUNDLE_COMMITTED"||version!=1)throw std::runtime_error("Invalid VM snapshot commit marker");if(std::filesystem::exists(coordinator))nexa::snapshot::recoverCoordinator(coordinator);vm.loadState(vmPath);std::filesystem::remove_all(rollbackDir);std::filesystem::remove(committedMarker);nexa::snapshot::syncDirectory(committedMarker.parent_path());return;}if(std::filesystem::exists(coordinator)){nexa::snapshot::JournalPhase phase{};nexa::snapshot::readJournal(coordinator,phase);nexa::snapshot::recoverCoordinator(coordinator);if(phase==nexa::snapshot::JournalPhase::Prepared){const auto rollbackVm=rollbackDir/"current.vm";if(!std::filesystem::exists(rollbackVm))throw std::runtime_error("Interrupted snapshot transaction is missing its VM rollback image");vm.loadState(rollbackVm.string());}else{vm.loadState(vmPath);}}else{auto pi=c->diskPaths.find(id);if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){(void)device;nexa::snapshot::recover(std::filesystem::path(path+".nexa-journal"));}}auto di=c->disks.find(id);if(di!=c->disks.end())for(const auto&[device,disk]:di->second){(void)device;disk->load();}if(std::filesystem::exists(rollbackDir))std::filesystem::remove_all(rollbackDir);});
+const int result=guard(c,[&]{if(!vmPath||!*vmPath||!diskDirectory||!*diskDirectory)throw std::invalid_argument("Recovery paths must not be empty");auto key=session(c,id);auto&vm=c->sessions.machine(key);const auto rollbackDir=std::filesystem::path(std::string(diskDirectory)+".rollback");const auto coordinator=rollbackDir/"transaction.journal";const auto committedMarker=std::filesystem::path(std::string(diskDirectory)+".nexa-committed");if(std::filesystem::exists(committedMarker)){std::ifstream marker(committedMarker);std::string magic;unsigned version=0;marker>>magic>>version;if(!marker||magic!="NEXA_BUNDLE_COMMITTED"||version!=1)throw std::runtime_error("Invalid VM snapshot commit marker");if(std::filesystem::exists(coordinator))nexa::snapshot::recoverCoordinator(coordinator);const auto committedVm=std::filesystem::exists(std::filesystem::path(diskDirectory)/"manifest.txt")?readSnapshotBundleManifest(diskDirectory,vmPath).vmFile:std::filesystem::path(vmPath);vm.loadState(committedVm.string());std::filesystem::remove_all(rollbackDir);std::filesystem::remove(committedMarker);nexa::snapshot::syncDirectory(committedMarker.parent_path());return;}if(std::filesystem::exists(coordinator)){nexa::snapshot::JournalPhase phase{};nexa::snapshot::readJournal(coordinator,phase);nexa::snapshot::recoverCoordinator(coordinator);if(phase==nexa::snapshot::JournalPhase::Prepared){const auto rollbackVm=rollbackDir/"current.vm";if(!std::filesystem::exists(rollbackVm))throw std::runtime_error("Interrupted snapshot transaction is missing its VM rollback image");vm.loadState(rollbackVm.string());}else{const auto committedVm=std::filesystem::exists(std::filesystem::path(diskDirectory)/"manifest.txt")?readSnapshotBundleManifest(diskDirectory,vmPath).vmFile:std::filesystem::path(vmPath);vm.loadState(committedVm.string());}}else{auto pi=c->diskPaths.find(id);if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){(void)device;nexa::snapshot::recover(std::filesystem::path(path+".nexa-journal"));}}auto di=c->disks.find(id);if(di!=c->disks.end())for(const auto&[device,disk]:di->second){(void)device;disk->load();}if(std::filesystem::exists(rollbackDir))std::filesystem::remove_all(rollbackDir);});
 c->recoveryReport.success=result==0?1:0;
 std::strncpy(c->recoveryReport.phase,phase.c_str(),sizeof(c->recoveryReport.phase)-1);
 std::strncpy(c->recoveryReport.affected_path,affected.c_str(),sizeof(c->recoveryReport.affected_path)-1);
@@ -115,9 +314,9 @@ int nexa_snapshot_recovery_report_get(NexaContext*c,NexaRecoveryReport*out){retu
 int nexa_snapshot_restore_bundle(NexaContext*c,uint64_t id,const char*vmPath,const char*diskDirectory){
 if(!c)return -1;
 std::memset(&c->recoveryReport,0,sizeof(c->recoveryReport));
-const int result=guard(c,[&]{if(!vmPath||!*vmPath||!diskDirectory||!*diskDirectory)throw std::invalid_argument("Snapshot paths must not be empty");auto key=session(c,id);if(nexa_snapshot_recover_bundle(c,id,vmPath,diskDirectory)!=0)throw std::runtime_error("Unable to recover pending snapshot transaction before restore: "+std::string(nexa_last_error(c)));const auto dir=std::filesystem::path(diskDirectory);std::ifstream manifest(dir/"manifest.txt");std::string magic,kind;int version=0;uintmax_t vmSize=0;uint64_t vmHash=0;manifest>>magic>>version>>kind>>vmSize>>vmHash;if(!manifest||magic!="NEXA_BUNDLE"||version!=1||kind!="VM")throw std::runtime_error("Invalid snapshot manifest");const auto vmFile=std::filesystem::path(vmPath);if(!std::filesystem::exists(vmFile)||std::filesystem::file_size(vmFile)!=vmSize||checksumFile(vmFile)!=vmHash)throw std::runtime_error("VM snapshot size or checksum mismatch");std::map<uint32_t,std::pair<uintmax_t,uint64_t>> expected;while(manifest>>kind){if(kind!="DISK")throw std::runtime_error("Unknown snapshot manifest record");uint32_t device;uintmax_t size;uint64_t hash;manifest>>device>>size>>hash;if(!manifest||expected.contains(device))throw std::runtime_error("Invalid or duplicate disk manifest entry");expected.emplace(device,std::make_pair(size,hash));}auto pi=c->diskPaths.find(id);const size_t attached=pi==c->diskPaths.end()?0:pi->second.size();if(expected.size()!=attached)throw std::runtime_error("Snapshot disk set does not match attached devices");if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){auto e=expected.find(device);auto source=dir/(std::string("device-")+std::to_string(device)+".disk");if(e==expected.end()||!std::filesystem::exists(source)||std::filesystem::file_size(source)!=e->second.first||checksumFile(source)!=e->second.second)throw std::runtime_error("Disk snapshot size or checksum mismatch for device "+std::to_string(device));}// Recover pending disk journals before reusing the rollback directory; otherwise an interrupted restore backup could be deleted.
+const int result=guard(c,[&]{if(!vmPath||!*vmPath||!diskDirectory||!*diskDirectory)throw std::invalid_argument("Snapshot paths must not be empty");auto key=session(c,id);if(nexa_snapshot_recover_bundle(c,id,vmPath,diskDirectory)!=0)throw std::runtime_error("Unable to recover pending snapshot transaction before restore: "+std::string(nexa_last_error(c)));const auto dir=std::filesystem::path(diskDirectory);const auto manifest=readSnapshotBundleManifest(dir,vmPath);const auto vmFile=manifest.vmFile;if(!std::filesystem::exists(vmFile)||std::filesystem::file_size(vmFile)!=manifest.vmSize||checksumFile(vmFile)!=manifest.vmChecksum)throw std::runtime_error("VM snapshot size or checksum mismatch");auto pi=c->diskPaths.find(id);const size_t attached=pi==c->diskPaths.end()?0:pi->second.size();if(manifest.disks.size()!=attached)throw std::runtime_error("Snapshot disk set does not match attached devices");if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){auto entry=manifest.disks.find(device);if(entry==manifest.disks.end()||!std::filesystem::exists(entry->second.file)||std::filesystem::file_size(entry->second.file)!=entry->second.size||checksumFile(entry->second.file)!=entry->second.checksum)throw std::runtime_error("Disk snapshot size or checksum mismatch for device "+std::to_string(device));}// Recover pending disk journals before reusing the rollback directory; otherwise an interrupted restore backup could be deleted.
 bool recoveredPending=false;if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){(void)device;const auto pending=std::filesystem::path(path+".nexa-journal");if(std::filesystem::exists(pending)){nexa::snapshot::recover(pending);recoveredPending=true;}}if(recoveredPending){auto di=c->disks.find(id);if(di!=c->disks.end())for(const auto&[device,disk]:di->second){(void)device;disk->load();}}
-const auto rollbackDir=std::filesystem::path(std::string(diskDirectory)+".rollback");std::filesystem::remove_all(rollbackDir);std::filesystem::create_directories(rollbackDir);const auto rollbackVm=rollbackDir/"current.vm";auto&vm=c->sessions.machine(key);vm.saveState(rollbackVm.string());nexa::snapshot::syncFile(rollbackVm);nexa::snapshot::syncDirectory(rollbackDir);const auto coordinator=rollbackDir/"transaction.journal";std::vector<std::pair<std::filesystem::path,std::pair<std::filesystem::path,std::filesystem::path>>> groupFiles;if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){auto sidecar=std::filesystem::path(path+".nexa-journal");auto backup=rollbackDir/(std::string("device-")+std::to_string(device)+".disk");groupFiles.push_back({sidecar,{path,backup}});}nexa::snapshot::prepareGroup(coordinator,groupFiles);try{if(pi!=c->diskPaths.end()){for(const auto&[device,path]:pi->second){std::filesystem::copy_file(dir/(std::string("device-")+std::to_string(device)+".disk"),path,std::filesystem::copy_options::overwrite_existing);nexa::snapshot::syncFile(path);nexa::snapshot::syncDirectory(std::filesystem::path(path).parent_path());}}
+const auto rollbackDir=std::filesystem::path(std::string(diskDirectory)+".rollback");std::filesystem::remove_all(rollbackDir);std::filesystem::create_directories(rollbackDir);const auto rollbackVm=rollbackDir/"current.vm";auto&vm=c->sessions.machine(key);vm.saveState(rollbackVm.string());nexa::snapshot::syncFile(rollbackVm);nexa::snapshot::syncDirectory(rollbackDir);const auto coordinator=rollbackDir/"transaction.journal";std::vector<std::pair<std::filesystem::path,std::pair<std::filesystem::path,std::filesystem::path>>> groupFiles;if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){auto sidecar=std::filesystem::path(path+".nexa-journal");auto backup=rollbackDir/(std::string("device-")+std::to_string(device)+".disk");groupFiles.push_back({sidecar,{path,backup}});}nexa::snapshot::prepareGroup(coordinator,groupFiles);try{if(pi!=c->diskPaths.end()){for(const auto&[device,path]:pi->second){std::filesystem::copy_file(manifest.disks.at(device).file,path,std::filesystem::copy_options::overwrite_existing);nexa::snapshot::syncFile(path);nexa::snapshot::syncDirectory(std::filesystem::path(path).parent_path());}}
 #ifdef NEXA_ENABLE_TEST_HOOKS
 if(snapshotRestoreFailpoint==1)throw std::runtime_error("Injected snapshot restore failure after disk replacement");if(snapshotRestoreFailpoint==3)std::_Exit(83);
 #endif
