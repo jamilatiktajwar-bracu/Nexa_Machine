@@ -49,6 +49,29 @@ gradle -p mobile/android connectedDebugAndroidTest
 # Sending HOME allows the Activity's ON_STOP observer to persist the
 # coordinated VM+disk bundle before force-stop kills the process.
 gradle -p mobile/android installDebug
+dismiss_system_ui_anr() {
+  if ! grep -Fq "isn't responding" /tmp/nexa-window.xml; then
+    return 1
+  fi
+  local tap
+  tap="$(python3 - <<'PY'
+import re
+xml=open('/tmp/nexa-window.xml', encoding='utf-8', errors='ignore').read()
+match=re.search(r'text="Wait"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"', xml)
+if not match:
+    match=re.search(r'bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"[^>]*text="Wait"', xml)
+if match:
+    x1,y1,x2,y2=map(int,match.groups())
+    print((x1+x2)//2,(y1+y2)//2)
+PY
+)"
+  if [ -n "$tap" ]; then
+    adb shell input tap $tap >/dev/null 2>&1 || true
+    sleep 2
+    return 0
+  fi
+  return 1
+}
 launch_and_capture_ui() {
   adb shell am start -W -n com.nexa.machine/.MainActivity
   for attempt in $(seq 1 30); do
@@ -57,6 +80,9 @@ launch_and_capture_ui() {
     adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
     if grep -Fq 'Nexa Machine' /tmp/nexa-window.xml; then
       return 0
+    fi
+    if dismiss_system_ui_anr; then
+      continue
     fi
     sleep 1
   done
@@ -72,6 +98,9 @@ wait_for_status() {
     adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
     if grep -Fq "$expected" /tmp/nexa-window.xml; then
       return 0
+    fi
+    if dismiss_system_ui_anr; then
+      continue
     fi
     sleep 1
   done
