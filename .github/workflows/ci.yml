@@ -403,6 +403,8 @@ jobs:
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          echo "NEXA_IOS_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "NEXA_IOS_KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
           printf '%s' "$NEXA_IOS_DISTRIBUTION_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/nexa-distribution.p12"
           security import "$RUNNER_TEMP/nexa-distribution.p12" -k "$KEYCHAIN_PATH" -P "$NEXA_IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
@@ -412,10 +414,11 @@ jobs:
           security cms -D -i "$RUNNER_TEMP/nexa.mobileprovision" > "$RUNNER_TEMP/nexa-profile.plist"
           PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/nexa-profile.plist")"
           PROFILE_APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/nexa-profile.plist")"
-          case "$PROFILE_APP_ID" in "$NEXA_IOS_TEAM_ID.org.nexa.machine"|"$NEXA_IOS_TEAM_ID.*") ;; *) echo "Provisioning profile does not cover org.nexa.machine: $PROFILE_APP_ID" >&2; exit 1 ;; esac
+          if [ "$PROFILE_APP_ID" != "$NEXA_IOS_TEAM_ID.org.nexa.machine" ]; then
+            echo "Provisioning profile does not exactly match org.nexa.machine: $PROFILE_APP_ID" >&2
+            exit 1
+          fi
           cp "$RUNNER_TEMP/nexa.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
-          echo "NEXA_IOS_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
-          echo "NEXA_IOS_KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
           echo "NEXA_IOS_PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
       - name: Archive and verify signed iOS app
         shell: bash
