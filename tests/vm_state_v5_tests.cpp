@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <vector>
+#include <stdexcept>
 
 int main() {
     const auto graphicsPath = std::filesystem::temp_directory_path() / "nexa-state-v5-graphics.vm";
@@ -145,7 +146,9 @@ int main() {
     assert(!restoredWatchpointHit.stepInstruction());
     assert(restoredWatchpointHit.halted());
 
-    // Privilege mode is captured even when a checkpoint is taken inside a syscall.
+    // Do not persist a partially executed host syscall callback.
+    const auto modePath = std::filesystem::temp_directory_path() / "nexa-state-v5-mode.vm";
+    std::filesystem::remove(modePath);
     nexa::VM privileged(1024);
     privileged.loadProgram({
         {nexa::Opcode::LoadImmediate, 1},
@@ -153,18 +156,20 @@ int main() {
         {nexa::Opcode::Syscall, 0},
         {nexa::Opcode::Halt, 0}
     });
+    bool syscallSnapshotRejected = false;
     privileged.setSyscallHandler([&](std::uint8_t, std::uint8_t) {
         assert(privileged.privilegeMode() == nexa::PrivilegeMode::Kernel);
-        privileged.saveState(modePath.string());
+        try {
+            privileged.saveState(modePath.string());
+        } catch (const std::logic_error&) {
+            syscallSnapshotRejected = true;
+        }
         return static_cast<std::uint8_t>(10);
     });
     privileged.run();
-    nexa::VM restoredMode;
-    restoredMode.loadState(modePath.string());
-    assert(restoredMode.privilegeMode() == nexa::PrivilegeMode::Kernel);
-    assert(restoredMode.programCounter() == 3);
-    assert(!restoredMode.stepInstruction());
-    assert(restoredMode.halted());
+    assert(syscallSnapshotRejected);
+    assert(privileged.privilegeMode() == nexa::PrivilegeMode::User);
+    assert(!std::filesystem::exists(modePath));
 
     // A retry checkpoint replays the current syscall and retains retry metadata.
     nexa::VM retry;
@@ -176,21 +181,26 @@ int main() {
     });
     retry.setSyscallHandler([&](std::uint8_t, std::uint8_t) {
         retry.retryCurrentInstruction();
-        retry.saveState(retryPath.string());
+        bool rejected = false;
+        try {
+            retry.saveState(retryPath.string());
+        } catch (const std::logic_error&) {
+            rejected = true;
+        }
+        assert(rejected);
         return static_cast<std::uint8_t>(99);
     });
     assert(retry.stepInstruction());
     assert(retry.stepInstruction());
-    assert(retry.stepInstruction());
-    nexa::VM restoredRetry;
-    restoredRetry.loadState(retryPath.string());
-    restoredRetry.setSyscallHandler([](std::uint8_t, std::uint8_t) {
-        return static_cast<std::uint8_t>(99);
-    });
-    assert(restoredRetry.stepInstruction());
-    assert(restoredRetry.accumulator() == 1); // The saved retry flag wins over the callback result.
-    assert(!restoredRetry.stepInstruction());
-    assert(restoredRetry.halted());
+    bool retrySnapshotRejected = false;
+    try {
+        retry.stepInstruction();
+    } catch (const std::logic_error&) {
+        retrySnapshotRejected = true;
+    }
+    assert(retrySnapshotRejected);
+    assert(!std::filesystem::exists(retryPath));
+    assert(retry.privilegeMode() == nexa::PrivilegeMode::User);
 
     // NEXAST04 remains readable and defaults v5-only runtime fields.
     const auto v5Size = std::filesystem::file_size(graphicsPath);

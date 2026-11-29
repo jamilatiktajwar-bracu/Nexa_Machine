@@ -53,6 +53,6 @@ Call `nexa_snapshot_recovery_report_get` after session startup recovery or bundl
 
 ## VM state compatibility and lifecycle safety
 
-The VM state writer emits `NEXAST05`. It preserves CPU/RAM/program/stack/framebuffer state, console output, queued keyboard input, graphics cursor/color, breakpoints, watchpoint configuration/hit state, interrupt vectors and in-flight interrupt stack state, privilege mode, and instruction-retry metadata. The reader continues to accept `NEXAST04` and `NEXAST03`: v4 retains console output but defaults v5-only peripheral/debug fields; v3 also defaults console output to empty.
+The VM state writer emits `NEXAST05`. It preserves CPU/RAM/program/stack/framebuffer state, console output, queued keyboard input, graphics cursor/color, breakpoints, watchpoint configuration/hit state, interrupt vectors and in-flight interrupt stack state, privilege mode, and instruction-retry metadata. Snapshot saves are rejected while a host syscall callback is active or an instruction retry is pending, because host callback continuations are not serializable. The reader continues to accept `NEXAST04` and `NEXAST03`: v4 retains console output but defaults v5-only peripheral/debug fields; v3 also defaults console output to empty.
 
 Bundle restore and startup recovery are not allowed while the target session is in the `Running` state. Pause the session first. The C ABI checks this before replaying journals, replacing disk images, or loading the VM state so a rejected operation leaves the live session unchanged.

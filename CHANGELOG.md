@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Unreleased] — Cross-platform recovery and CI hardening
+- Reject VM-state saves during active privileged host syscall callbacks or pending instruction retries; the callback continuation is not part of a portable snapshot.
 - Introduced `NEXAST05` VM snapshots for queued keyboard input, graphics cursor/color, breakpoints, watchpoints, interrupt vectors/stack, privilege mode, and instruction retry metadata; retained `NEXAST04` and `NEXAST03` read compatibility.
 - Added VM-state round-trip tests for keyboard, graphics, interrupt return, breakpoint/watchpoint state, and the `NEXAST04` compatibility defaults; updated the `NEXAST03` fixture to strip the complete v5 extension.
 - Added C API manifest-security regression coverage for path traversal and duplicate device IDs; failed restores must preserve current RAM and disk bytes before a valid retry succeeds.

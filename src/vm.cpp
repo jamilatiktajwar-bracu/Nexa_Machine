@@ -27,6 +27,12 @@ bool VM::hasBreakpoint(std::size_t a)const{return breakpoints_.contains(a);}
 void VM::setInterruptVector(std::uint8_t v,std::uint16_t a){if(a>=program_.size())throw std::out_of_range("Interrupt handler outside program");interruptVectors_[v]=a;}
 void VM::triggerInterrupt(std::uint8_t v){auto it=interruptVectors_.find(v);if(it==interruptVectors_.end())throw std::runtime_error("Unhandled interrupt vector");if(stack_.size()>=StackLimit)throw std::runtime_error("Stack overflow");stack_.push_back(static_cast<std::uint16_t>(pc_));pc_=it->second;halted_=false;}
 void VM::saveState(const std::string& path) const {
+    // Host syscall callbacks are synchronous and their continuation cannot be
+    // reconstructed from a VM image. Only persist at a quiescent instruction
+    // boundary, never in the middle of a privileged callback or retry.
+    if (privilegeMode_ != PrivilegeMode::User || retryInstruction_)
+        throw std::logic_error("Cannot snapshot while a syscall callback or instruction retry is active");
+
     constexpr std::uint64_t MaxKeyboardSnapshotBytes = 1024 * 1024;
     constexpr std::uint32_t MaxSnapshotBreakpoints = 65536;
 
