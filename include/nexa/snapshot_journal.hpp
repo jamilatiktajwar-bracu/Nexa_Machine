@@ -74,8 +74,8 @@ inline void syncFile(const std::filesystem::path& path) {
     const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) throw std::runtime_error("Cannot open file for durable flush: " + path.string());
     const int result = ::fsync(fd); ::close(fd);
-#endif
     if (result != 0) throw std::runtime_error("Durable file flush failed: " + path.string());
+#endif
 }
 inline void syncDirectory(const std::filesystem::path& directory) {
 #ifndef _WIN32
