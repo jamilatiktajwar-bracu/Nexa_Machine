@@ -16,7 +16,9 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <sstream>
 #include <string>
+#include <vector>
 using DiskRequest=nexa::GuestDiskRequest;
 struct NexaContext {nexa::GuestDiskQueue diskQueue;std::map<uint64_t,DiskRequest> diskRequests;std::deque<uint64_t> diskRequestOrder;nexa::SessionManager sessions;std::map<uint64_t,std::string> ids;std::map<uint64_t,std::map<uint32_t,std::unique_ptr<nexa::VirtualDisk>>> disks;std::map<uint64_t,std::map<uint32_t,std::string>> diskPaths;uint64_t next{1};std::string error;NexaRecoveryReport recoveryReport{};};
 namespace {

@@ -4,6 +4,7 @@
 #include <iostream>
 #include <array>
 #include <cstdio>
+#include <cstdint>
 #include <fstream>
 #include <filesystem>
 #include <iomanip>
