@@ -251,8 +251,11 @@ jobs:
               adb shell am force-stop com.nexa.machine || true
               launch_and_capture_ui
               if [ "$cycle" -eq 1 ]; then
-                # Confirm app startup completed before asking Android to stop it.
-                wait_for_status 'Ready'
+                # Instrumentation may already have produced a checkpoint,
+                # so accept either a clean first boot or a recovered startup.
+                if ! wait_for_status 'Ready'; then
+                  wait_for_status 'Workspace restored'
+                fi
               else
                 wait_for_status 'Workspace restored'
               fi
