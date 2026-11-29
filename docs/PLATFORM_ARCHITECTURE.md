@@ -16,7 +16,7 @@ The optional Qt 6 Widgets application provides profiles, source editing, single-
 The portable `SessionManager` registry owns independent VM instances and stable IDs, names, lifecycle state, program-loaded status, RAM metadata, execution count, and snapshot operations. The Qt multi-session workspace connects independent tabs to session execution, editors, RAM preview, disk registries and cooperative disk queues. Further work is focused on richer UI acceptance tests, session catalogues, event reporting, and platform-specific persistence UX.
 
 ## Storage safety
-Disk import validates file size against configured capacity before writing. Export should be explicit and destination-selected. Profile clone/import allocates a fresh disk path. VM-plus-disk bundle snapshots now coordinate VM state and all attached disk images with a manifest, checksums, rollback backups, a durable transaction journal, and restart recovery. The checksum is for accidental-corruption detection, not cryptographic authenticity; the bundle mechanism is not a substitute for testing every storage device and power-loss scenario.
+Disk import validates file size against configured capacity before writing. Export should be explicit and destination-selected. Profile clone/import allocates a fresh disk path. VM-plus-disk bundles coordinate VM state and attached disks with manifests, checksums and rollback copies. The C ABI/mobile bundle restore path adds a durable transaction journal and restart recovery; the Qt desktop GUI bundle path currently provides handled-failure rollback only and is not crash-atomic. FNV-1a detects accidental corruption, not forgery. Neither path is a substitute for testing every filesystem, storage device and power-loss scenario.
 
 ## Remaining roadmap
 1. Obtain green CI evidence for the full desktop/mobile matrix and fix platform-specific failures.
@@ -28,8 +28,8 @@ Disk import validates file size against configured capacity before writing. Expo
 
 ## Desktop multi-session workspace
 
-The Qt desktop application now includes a separate **Multi-session workspace** tab. Each VM tab owns an independent `SessionManager` instance, assembly editor, execution state, RAM preview, disk-device registry, and cooperative disk-operation queue. Disk attach, detach, flush, and snapshot file operations are scheduled one task per GUI timer tick so long host-side I/O does not run in the same UI callback that handles VM controls. VM-plus-disk snapshots flush attached images before copying them and restore disk images before reloading the VM state. These bundles are convenient local checkpoints, not crash-atomic transactions.
+The Qt desktop application includes a separate **Multi-session workspace** tab. Each VM tab owns an independent `SessionManager` instance, assembly editor, execution state, RAM preview, disk-device registry, and cooperative disk-operation queue. Disk attach, detach, flush, and snapshot file operations are scheduled one task per GUI timer tick so long host-side I/O does not run in the same UI callback that handles VM controls. VM-plus-disk snapshots flush attached images before copying them and use local rollback for handled restore failures. The GUI bundle path is a convenient checkpoint, not crash-atomic or power-loss-safe.
 
 ## iOS build verification
 
-The macOS CI job additionally cross-compiles the portable `nexa_vm_core` static library for the iOS device SDK (arm64), with host tools and Qt disabled. This verifies the portable C++ core toolchain; it does **not** claim that a native iOS application, UI, signing, or App Store packaging exists.
+The macOS CI job builds the SwiftUI iOS simulator app and runs a UI lifecycle test that backgrounds, terminates, and relaunches it. This verifies the simulator build and tested lifecycle path; it does **not** establish device signing, IPA archive, App Store packaging, or physical-device acceptance.
