@@ -55,9 +55,24 @@ if(!std::filesystem::exists(committedGeneration)||orphanGeneration.empty()||
              <<"\\n";
     return 24;
 }
-assert(nexa_snapshot_save_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())==0);
-assert(std::filesystem::exists(committedGeneration));assert(!std::filesystem::exists(orphanGeneration));
-{std::size_t generations=0;for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::path(bundleDir)/"generations"))if(entry.is_directory())++generations;assert(generations==2);}
+const int cleanupSaveResult=nexa_snapshot_save_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str());
+if(cleanupSaveResult!=0){
+    std::cerr<<"snapshot generation cleanup save failed: "<<nexa_last_error(c)<<"\\n";
+    return 25;
+}
+const bool committedStillExists=std::filesystem::exists(committedGeneration);
+const bool orphanStillExists=std::filesystem::exists(orphanGeneration);
+if(!committedStillExists||orphanStillExists){
+    std::cerr<<"snapshot generation prune mismatch: committed="<<committedGeneration.string()
+             <<" committed_exists="<<committedStillExists
+             <<" orphan="<<orphanGeneration.string()
+             <<" orphan_exists="<<orphanStillExists<<"\\n";
+    for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::path(bundleDir)/"generations"))
+        if(entry.is_directory()) std::cerr<<"remaining generation="<<entry.path().string()<<"\\n";
+    return 26;
+}
+{std::size_t generations=0;for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::path(bundleDir)/"generations"))if(entry.is_directory())++generations;
+ if(generations!=2){std::cerr<<"expected two retained generations, found "<<generations<<"\\n";return 27;}}
 sector.fill(0x55);assert(nexa_disk_write_sector(c,guestId,1,sector.data())==0);assert(nexa_disk_flush(c,guestId)==0);
 nexa_snapshot_test_set_save_failpoint(2);assert(nexa_snapshot_save_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())<0);nexa_snapshot_test_set_save_failpoint(0);
 {
