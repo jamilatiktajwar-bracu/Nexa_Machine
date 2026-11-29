@@ -37,6 +37,8 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Repeat snapshot crash-recovery tests
+        run: ctest --test-dir build -C Release --output-on-failure --repeat until-fail:3 -R "nexa_snapshot_journal_tests|nexa_snapshot_c_api_recovery_tests"
       - name: GUI launch and restart smoke (Linux)
         if: runner.os == 'Linux'
         shell: bash
