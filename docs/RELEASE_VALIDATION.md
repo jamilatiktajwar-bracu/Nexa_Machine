@@ -28,7 +28,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Fault injection: corrupt manifest, checksum, truncated state, missing disk, and mismatched attached-device set; assert restore fails without changing the live session.
 - [ ] Rollback test: inject failure after VM state apply and after disk copy; verify both VM and disk return to pre-restore state.
 - [ ] Crash-consistency boundary: kill the process at each documented restore phase and verify restart behavior. Power-loss durability is not claimed unless tested with durable writes and an appropriate test harness.
-- [ ] Repeated save/restore cycles; test both first restore and a second restore from the same checkpoint.
+- [ ] Repeated save/restore cycles; the desktop CI matrix now repeats the snapshot journal and C API crash-recovery tests three times per OS. Review the run result and test logs before marking this passed.
 
 ### 5. Release artifacts
 - [ ] Clean build from a fresh checkout.
