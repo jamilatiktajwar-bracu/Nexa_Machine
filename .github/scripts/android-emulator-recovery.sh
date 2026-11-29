@@ -79,15 +79,28 @@ dump_nexa_ui() {
 }
 wait_for_activity_focus() {
   for attempt in $(seq 1 90); do
-    local focused
-    focused="$(adb shell dumpsys window 2>/dev/null | grep 'mCurrentFocus=Window' | tr -d '\r' || true)"
-    if printf '%s' "$focused" | grep -Eq 'com\.nexa\.machine/.+MainActivity'; then
+    # Android 14 emulator dumpsys window output may omit mCurrentFocus even
+    # when the app owns a visible, resumed Activity window. ActivityManager
+    # reports the authoritative top-resumed Activity for this lifecycle test.
+    local resumed
+    resumed="$(adb shell dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity=|ResumedActivity:' | tr -d '\r' || true)"
+    if printf '%s' "$resumed" | grep -Fq 'com.nexa.machine/.MainActivity'; then
+      echo "Nexa MainActivity is resumed: $resumed"
       return 0
+    fi
+    if [ "$((attempt % 10))" -eq 0 ]; then
+      local focused
+      focused="$(adb shell dumpsys activity activities 2>/dev/null | grep 'mFocusedApp=' | tr -d '\r' || true)"
+      if printf '%s' "$focused" | grep -Fq 'com.nexa.machine/.MainActivity'; then
+        echo "Nexa MainActivity owns the focused app record: $focused"
+        return 0
+      fi
     fi
     sleep 2
   done
-  echo 'Nexa Activity did not take window focus' >&2
+  echo 'Nexa MainActivity did not become the resumed Activity' >&2
   adb shell dumpsys activity activities >&2 || true
+  adb shell dumpsys window windows >&2 || true
   return 1
 }
 launch_and_capture_ui() {
