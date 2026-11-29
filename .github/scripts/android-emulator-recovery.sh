@@ -57,9 +57,9 @@ dismiss_system_ui_anr() {
   tap="$(python3 - <<'PY'
 import re
 xml=open('/tmp/nexa-window.xml', encoding='utf-8', errors='ignore').read()
-match=re.search(r'text="Wait"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"', xml)
+match=re.search(r'text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
 if not match:
-    match=re.search(r'bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"[^>]*text="Wait"', xml)
+    match=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*text="Wait"', xml)
 if match:
     x1,y1,x2,y2=map(int,match.groups())
     print((x1+x2)//2,(y1+y2)//2)
