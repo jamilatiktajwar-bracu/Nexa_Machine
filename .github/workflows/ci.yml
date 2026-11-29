@@ -404,7 +404,6 @@ jobs:
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           echo "NEXA_IOS_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
-          echo "NEXA_IOS_KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
           printf '%s' "$NEXA_IOS_DISTRIBUTION_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/nexa-distribution.p12"
           security import "$RUNNER_TEMP/nexa-distribution.p12" -k "$KEYCHAIN_PATH" -P "$NEXA_IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
