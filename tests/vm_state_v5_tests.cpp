@@ -1,0 +1,125 @@
+#include "nexa/vm.hpp"
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
+int main() {
+    const auto graphicsPath = std::filesystem::temp_directory_path() / "nexa-state-v5-graphics.vm";
+    const auto inputPath = std::filesystem::temp_directory_path() / "nexa-state-v5-keyboard.vm";
+    const auto interruptPath = std::filesystem::temp_directory_path() / "nexa-state-v5-interrupt.vm";
+    const auto debugPath = std::filesystem::temp_directory_path() / "nexa-state-v5-debug.vm";
+
+    // Preserve graphics cursor and color between instructions.
+    nexa::VM graphics(1024);
+    graphics.loadProgram({
+        {nexa::Opcode::LoadImmediate, 7},
+        {nexa::Opcode::Output, nexa::VM::GraphicsXPort},
+        {nexa::Opcode::LoadImmediate, 9},
+        {nexa::Opcode::Output, nexa::VM::GraphicsYPort},
+        {nexa::Opcode::Output, nexa::VM::GraphicsDrawPort},
+        {nexa::Opcode::Halt, 0}
+    });
+    for (int index = 0; index < 4; ++index) assert(graphics.stepInstruction());
+    graphics.saveState(graphicsPath.string());
+    nexa::VM restoredGraphics;
+    restoredGraphics.loadState(graphicsPath.string());
+    assert(restoredGraphics.stepInstruction());
+    assert(restoredGraphics.stepInstruction());
+    assert(restoredGraphics.halted());
+    assert(restoredGraphics.pixel(7, 9));
+    assert(!restoredGraphics.pixel(8, 9));
+
+    // Preserve queued keyboard data that has not yet been consumed.
+    nexa::VM keyboard(1024);
+    keyboard.loadProgram({
+        {nexa::Opcode::Input, nexa::VM::KeyboardPort},
+        {nexa::Opcode::Output, nexa::VM::DisplayPort},
+        {nexa::Opcode::Halt, 0}
+    });
+    keyboard.queueKeyboardInput("K");
+    keyboard.saveState(inputPath.string());
+    nexa::VM restoredKeyboard;
+    restoredKeyboard.loadState(inputPath.string());
+    assert(restoredKeyboard.stepInstruction());
+    assert(restoredKeyboard.stepInstruction());
+    assert(!restoredKeyboard.stepInstruction());
+    assert(restoredKeyboard.deviceOutput() == "K");
+
+    // Preserve interrupt vectors and the in-flight interrupt return stack.
+    nexa::VM interrupt;
+    interrupt.loadProgram({
+        {nexa::Opcode::Halt, 0},
+        {nexa::Opcode::InterruptReturn, 0}
+    });
+    interrupt.setInterruptVector(7, 1);
+    interrupt.triggerInterrupt(7);
+    assert(interrupt.programCounter() == 1 && interrupt.stackDepth() == 1);
+    interrupt.saveState(interruptPath.string());
+    nexa::VM restoredInterrupt;
+    restoredInterrupt.loadState(interruptPath.string());
+    assert(restoredInterrupt.programCounter() == 1);
+    assert(restoredInterrupt.stackDepth() == 1);
+    assert(restoredInterrupt.stepInstruction());
+    assert(restoredInterrupt.programCounter() == 0);
+    assert(restoredInterrupt.stackDepth() == 0);
+    assert(!restoredInterrupt.stepInstruction());
+    assert(restoredInterrupt.halted());
+
+    // Preserve breakpoints and watchpoint configuration across VM restart.
+    nexa::VM debug(1024);
+    debug.loadProgram({
+        {nexa::Opcode::LoadImmediate, 42},
+        {nexa::Opcode::Store, 12},
+        {nexa::Opcode::Halt, 0}
+    });
+    debug.setBreakpoint(1);
+    debug.setWatchpoint(12);
+    debug.saveState(debugPath.string());
+    nexa::VM restoredDebug;
+    restoredDebug.loadState(debugPath.string());
+    assert(restoredDebug.hasBreakpoint(1));
+    assert(!restoredDebug.watchpointHit());
+    restoredDebug.run();
+    assert(restoredDebug.programCounter() == 1);
+    assert(restoredDebug.stepInstruction());
+    assert(restoredDebug.watchpointHit());
+    assert(restoredDebug.readMemory(12) == 42);
+    assert(!restoredDebug.stepInstruction());
+    assert(restoredDebug.halted());
+
+    // NEXAST04 remains readable and defaults v5-only runtime fields.
+    const auto v5Size = std::filesystem::file_size(graphicsPath);
+    constexpr std::uint64_t v4TrailerBytes =
+        sizeof(std::uint64_t); // Console output size; this fixture has no output.
+    constexpr std::uint64_t v5TrailerBytes =
+        sizeof(std::uint64_t) + 7 * sizeof(std::uint8_t) +
+        sizeof(std::uint16_t) + sizeof(std::uint64_t) +
+        sizeof(std::uint32_t) + sizeof(std::uint32_t);
+    assert(v5Size > v5TrailerBytes);
+    const auto v4Size = v5Size - (v5TrailerBytes - v4TrailerBytes);
+    std::filesystem::resize_file(graphicsPath, v4Size);
+    {
+        std::fstream file(graphicsPath, std::ios::in | std::ios::out | std::ios::binary);
+        assert(file);
+        const char v4Magic[8] = {'N','E','X','A','S','T','0','4'};
+        file.seekp(0);
+        file.write(v4Magic, sizeof(v4Magic));
+        file.flush();
+        assert(file);
+    }
+    nexa::VM restoredV4;
+    restoredV4.loadState(graphicsPath.string());
+    assert(restoredV4.programCounter() == 4);
+    assert(!restoredV4.pixel(7, 9));
+    assert(restoredV4.breakpoints().empty());
+    assert(restoredV4.deviceOutput().empty());
+
+    std::remove(graphicsPath.string().c_str());
+    std::remove(inputPath.string().c_str());
+    std::remove(interruptPath.string().c_str());
+    std::remove(debugPath.string().c_str());
+    return 0;
+}
