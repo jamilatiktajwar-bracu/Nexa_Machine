@@ -31,9 +31,24 @@ class NexaLaunchInstrumentedTest {
 
         val device = UiDevice.getInstance(instrumentation)
         device.waitForIdle(10_000)
-        val launcherVisible = device.wait(
-            Until.hasObject(By.text("Nexa Machine")), 45_000
-        )
+        val launcherDeadline = SystemClock.uptimeMillis() + 45_000
+        var launcherVisible = false
+        while (!launcherVisible && SystemClock.uptimeMillis() < launcherDeadline) {
+            // Hosted emulators occasionally display a transient System UI ANR
+            // dialog while starting Compose. Choose Wait rather than dismissing
+            // the app so the launch/recovery test can continue and report state.
+            val anrVisible = device.wait(
+                Until.hasObject(By.textContains("isn't responding")), 300
+            )
+            if (anrVisible) {
+                device.findObject(By.text("Wait"))?.click()
+                device.waitForIdle(5_000)
+                continue
+            }
+            launcherVisible = device.wait(
+                Until.hasObject(By.text("Nexa Machine")), 1_000
+            )
+        }
         if (!launcherVisible) {
             val hierarchy = File(context.cacheDir, "nexa-window-hierarchy.xml")
             runCatching { device.dumpWindowHierarchy(hierarchy) }
@@ -47,8 +62,17 @@ class NexaLaunchInstrumentedTest {
             )
         }
 
-        val appReady = device.wait(Until.hasObject(By.text("Ready")), 45_000) ||
-            device.wait(Until.hasObject(By.text("Workspace restored")), 45_000)
+        val readyDeadline = SystemClock.uptimeMillis() + 45_000
+        var appReady = false
+        while (!appReady && SystemClock.uptimeMillis() < readyDeadline) {
+            if (device.wait(Until.hasObject(By.textContains("isn't responding")), 300)) {
+                device.findObject(By.text("Wait"))?.click()
+                device.waitForIdle(5_000)
+                continue
+            }
+            appReady = device.wait(Until.hasObject(By.text("Ready")), 1_000) ||
+                device.wait(Until.hasObject(By.text("Workspace restored")), 1_000)
+        }
         if (!appReady) {
             val hierarchy = File(context.cacheDir, "nexa-startup-hierarchy.xml")
             runCatching { device.dumpWindowHierarchy(hierarchy) }
