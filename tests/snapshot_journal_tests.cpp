@@ -20,6 +20,9 @@ int main(int argc, char** argv) {
     const auto target = root / "disk.img";
     const auto backup = root / "disk.rollback";
     const auto journal = root / "transaction.journal";
+    // A previously interrupted test process may leave a journal behind.
+    // Start every parent invocation from an isolated, known-empty fixture.
+    fs::remove_all(root);
     fs::create_directories(root);
     if (argc == 3 && std::string(argv[1]) == "--crash-child") {
         write(target, "original-disk-state");
