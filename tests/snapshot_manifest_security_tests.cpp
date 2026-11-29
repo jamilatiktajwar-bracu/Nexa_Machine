@@ -67,7 +67,7 @@ int main() {
         return fail("session creation failed");
     if (nexa_disk_attach(context, session, diskPath.string().c_str(), 512) != 0)
         return fail("disk attachment failed");
-    if (nexa_session_load_assembly(context, session, "LOAD A, 17\\nHALT\\n") != 0)
+    if (nexa_session_load_assembly(context, session, "LOAD A, 17\nHALT\n") != 0)
         return fail("guest program load failed");
     if (nexa_memory_write(context, session, ramAddress, 0x11) != 0)
         return fail("baseline RAM write failed");
