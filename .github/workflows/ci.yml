@@ -1,6 +1,9 @@
 name: C++ build and tests
 on:
+  # PR branches are validated by pull_request; only main needs a push run.
+  # This avoids running the full matrix twice for the same feature-branch commit.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
