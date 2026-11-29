@@ -96,8 +96,16 @@ jobs:
             if ($proc.HasExited) { throw "GUI exited during smoke launch ($attempt)" }
             Stop-Process -Id $proc.Id -Force
           }
-      - name: Install staging smoke
+      - name: Install staging smoke (Unix)
+        if: runner.os != 'Windows'
         run: cmake --install build --config Release --prefix install-root
+      - name: Install staging smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installRoot = [System.IO.Path]::GetFullPath("install-root")
+          cmake --install build --config Release --prefix "$installRoot"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify staged installation
         shell: bash
         run: |
