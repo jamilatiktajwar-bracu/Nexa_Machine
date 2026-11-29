@@ -42,7 +42,7 @@ inline std::uint64_t checksum(const std::filesystem::path& path) {
 }
 inline void syncFile(const std::filesystem::path& path) {
 #ifdef _WIN32
-    const int fd = _open(path.string().c_str(), _O_RDWR | _O_BINARY);
+    const int fd = _wopen(path.c_str(), _O_RDWR | _O_BINARY);
     if (fd < 0) throw std::runtime_error("Cannot open file for durable flush: " + path.string());
     const int result = _commit(fd); _close(fd);
 #else
