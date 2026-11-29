@@ -74,7 +74,7 @@ PY
 }
 launch_and_capture_ui() {
   adb shell am start -W -n com.nexa.machine/.MainActivity
-  for attempt in $(seq 1 30); do
+  for attempt in $(seq 1 90); do
     adb shell rm -f /sdcard/nexa-window.xml
     adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
     adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
@@ -92,7 +92,7 @@ launch_and_capture_ui() {
 }
 wait_for_status() {
   local expected="$1"
-  for attempt in $(seq 1 30); do
+  for attempt in $(seq 1 90); do
     adb shell rm -f /sdcard/nexa-window.xml
     adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
     adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
