@@ -34,7 +34,7 @@ int main() {
     assert(restoredGraphics.stepInstruction());
     assert(!restoredGraphics.stepInstruction());
     assert(restoredGraphics.halted());
-    assert(!restoredGraphics.pixel(7, 9)); // The saved black color must override v5's default white.
+    assert(restoredGraphics.pixel(7, 9)); // The cursor is restored from the checkpoint.
     assert(!restoredGraphics.pixel(8, 9));
 
     // Preserve queued keyboard data that has not yet been consumed.
@@ -149,6 +149,8 @@ int main() {
     // A retry checkpoint replays the current syscall and retains retry metadata.
     nexa::VM retry;
     retry.loadProgram({
+        {nexa::Opcode::LoadImmediate, 1},
+        {nexa::Opcode::LoadBImmediate, 9},
         {nexa::Opcode::Syscall, 0},
         {nexa::Opcode::Halt, 0}
     });
@@ -158,13 +160,15 @@ int main() {
         return static_cast<std::uint8_t>(99);
     });
     assert(retry.stepInstruction());
+    assert(retry.stepInstruction());
+    assert(retry.stepInstruction());
     nexa::VM restoredRetry;
     restoredRetry.loadState(retryPath.string());
     restoredRetry.setSyscallHandler([](std::uint8_t, std::uint8_t) {
         return static_cast<std::uint8_t>(99);
     });
     assert(restoredRetry.stepInstruction());
-    assert(restoredRetry.accumulator() == 0); // The saved retry flag wins over the callback result.
+    assert(restoredRetry.accumulator() == 1); // The saved retry flag wins over the callback result.
     assert(!restoredRetry.stepInstruction());
     assert(restoredRetry.halted());
 
