@@ -115,6 +115,23 @@ jobs:
           $pkg = Get-ChildItem release -Filter *.zip | Select-Object -First 1
           (Get-FileHash $pkg.FullName -Algorithm SHA256).Hash + '  ' + $pkg.Name | Out-File release/SHA256SUMS -Encoding ascii
           "NexaMachine`nCommit: ${{ github.sha }}`nPlatform: Windows" | Out-File release/BUILDINFO.txt -Encoding utf8
+      - name: Verify release checksum (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check SHA256SUMS)
+          grep -F '${{ github.sha }}' release/BUILDINFO.txt
+      - name: Verify release checksum (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $line = Get-Content release/SHA256SUMS
+          $parts = $line -split '\s+', 2
+          if ($parts.Count -ne 2) { throw 'Malformed SHA256SUMS entry' }
+          $actual = (Get-FileHash (Join-Path release $parts[1]) -Algorithm SHA256).Hash
+          if ($actual -ne $parts[0]) { throw 'Windows package checksum verification failed' }
+          if (-not (Get-Content release/BUILDINFO.txt -Raw).Contains('${{ github.sha }}')) { throw 'BUILDINFO commit does not match workflow SHA' }
       - name: Upload package
         uses: actions/upload-artifact@v4
         with:
