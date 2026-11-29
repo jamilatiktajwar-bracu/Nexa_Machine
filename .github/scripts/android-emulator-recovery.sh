@@ -1,3 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+adb wait-for-device
+for attempt in $(seq 1 60); do
+  BOOTED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+  [ "$BOOTED" = "1" ] && break
+  sleep 2
+done
+[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]
+
+gradle -p mobile/android connectedDebugAndroidTest
+
 # Install and exercise the real launcher app after instrumentation.
 # Sending HOME allows the Activity's ON_STOP observer to persist the
 # coordinated VM+disk bundle before force-stop kills the process.
@@ -18,7 +31,7 @@ launch_and_capture_ui() {
   return 1
 }
 wait_for_status() {
-  expected="$1"
+  local expected="$1"
   for attempt in $(seq 1 30); do
     adb shell rm -f /sdcard/nexa-window.xml
     adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
