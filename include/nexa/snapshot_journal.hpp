@@ -68,27 +68,38 @@ inline void syncDirectory(const std::filesystem::path& directory) {
 inline void publishFileAtomically(const std::filesystem::path& temp,
                                  const std::filesystem::path& destination) {
 #ifdef _WIN32
-    DWORD lastError = ERROR_SUCCESS;
-    // Hosted Windows runners and endpoint filters can briefly hold journal
-    // files. Prefer the native replace primitive when the destination exists,
-    // then fall back to an atomic move for first publication or a race.
-    for (int attempt = 0; attempt < 40; ++attempt) {
+    DWORD replaceError = ERROR_SUCCESS;
+    DWORD moveError = ERROR_SUCCESS;
+    // ReplaceFileW normally tries to merge the destination ACL into the
+    // replacement. Hosted runners may grant write permission without WRITE_DAC;
+    // in that case ACL merging itself fails with ERROR_ACCESS_DENIED. The
+    // temporary file is created beside the destination, so it already inherits
+    // the directory ACL. Ignore only the ACL-merge failure, not file I/O errors.
+    constexpr DWORD IgnoreAclMergeErrors = 0x00000004; // REPLACEFILE_IGNORE_ACL_ERRORS
+    // Antivirus/indexing filters can briefly hold files. Retry both native
+    // atomic publication primitives before reporting a durable-save failure.
+    constexpr int MaxAttempts = 120;
+    for (int attempt = 0; attempt < MaxAttempts; ++attempt) {
         const DWORD attributes = GetFileAttributesW(destination.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES) {
-            if (ReplaceFileW(destination.c_str(), temp.c_str(), nullptr, 0, nullptr, nullptr))
+            if (ReplaceFileW(destination.c_str(), temp.c_str(), nullptr,
+                             IgnoreAclMergeErrors, nullptr, nullptr))
                 return;
-            lastError = GetLastError();
+            replaceError = GetLastError();
+        } else {
+            replaceError = ERROR_FILE_NOT_FOUND;
         }
         if (MoveFileExW(temp.c_str(), destination.c_str(),
                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             return;
-        lastError = GetLastError();
-        if (attempt + 1 < 40)
-            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        moveError = GetLastError();
+        if (attempt + 1 < MaxAttempts)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     throw std::runtime_error("Cannot atomically publish snapshot file: " +
-                             destination.string() + " (Win32 error " +
-                             std::to_string(lastError) + ")");
+        destination.string() + " (ReplaceFileW error " +
+        std::to_string(replaceError) + ", MoveFileExW error " +
+        std::to_string(moveError) + ")");
 #else
     std::error_code ec;
     std::filesystem::rename(temp, destination, ec);
