@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] — Cross-platform recovery and CI hardening
+- Corrected C API snapshot recovery diagnostics so successful bundle restores report `RESTORED`, while handled validation/apply failures report `RESTORE_FAILED` with the failure reason and recommended action.
+- Added regression assertions for recovery phase, affected snapshot path, failure reason, and actionable guidance at both injected restore rollback boundaries.
+- Made Windows durable journal flush use the wide-character `_wopen` API and added a Unicode-path regression check.
+- Added AndroidJUnit launcher and background-save instrumentation checks for the Jetpack Compose app.
+- Hardened Android emulator CI to accept a first launch that either starts cleanly or recovers a checkpoint created by instrumentation, then verifies repeated force-stop/relaunch recovery.
+- Added manual CI dispatch, explicit desktop OpenSSL dependencies, serial repeated snapshot crash tests, and SHA-256 verification for desktop, Android debug, and iOS simulator artifacts.
+- Clarified in platform documentation that C ABI/mobile bundle restore uses a durable transaction journal, whereas the Qt GUI bundle path currently provides in-process rollback only.
+- Updated cross-platform platform matrix and implementation status for Android and iOS frontends.
+
+
 ## [2.32.0] - 2026-11-27
 - Added allocation recovery attempt/success/failure telemetry and regression assertions.
 
