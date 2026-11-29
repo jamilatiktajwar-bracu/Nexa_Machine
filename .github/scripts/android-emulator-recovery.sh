@@ -1,6 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+capture_android_diagnostics() {
+  local status=$?
+  trap - EXIT
+  if [ "$status" -ne 0 ]; then
+    local output="mobile/android/app/build/nexa-ci-diagnostics"
+    mkdir -p "$output"
+    adb devices -l > "$output/adb-devices.txt" 2>&1 || true
+    adb logcat -d -v threadtime > "$output/logcat.txt" 2>&1 || true
+    adb shell dumpsys activity activities > "$output/activity.txt" 2>&1 || true
+    adb shell dumpsys window windows > "$output/windows.txt" 2>&1 || true
+    adb shell dumpsys meminfo com.nexa.machine > "$output/meminfo.txt" 2>&1 || true
+    if [ -d mobile/android/app/build/reports/androidTests/connected ]; then
+      cp -R mobile/android/app/build/reports/androidTests/connected "$output/android-test-reports" || true
+    fi
+    if [ -d mobile/android/app/build/outputs/androidTest-results/connected ]; then
+      cp -R mobile/android/app/build/outputs/androidTest-results/connected "$output/android-test-results" || true
+    fi
+    echo "Android recovery job failed with status $status; diagnostics saved to $output" >&2
+  fi
+  exit "$status"
+}
+trap capture_android_diagnostics EXIT
+
 adb wait-for-device
 BOOTED=""
 for attempt in $(seq 1 120); do
