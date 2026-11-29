@@ -7,6 +7,7 @@ extern "C" {
 typedef struct NexaContext NexaContext;
 typedef enum NexaSessionState { NEXA_READY=0,NEXA_RUNNING=1,NEXA_PAUSED=2,NEXA_STOPPED=3,NEXA_HALTED=4,NEXA_FAULTED=5 } NexaSessionState;
 typedef struct NexaSessionInfo { uint64_t id; char name[128]; NexaSessionState state; size_t pc,instructions,ram_bytes; int halted; } NexaSessionInfo;
+/* phase is one of UNKNOWN, PREPARED, COMMITTED, CORRUPT, RESTORED, or RESTORE_FAILED. */
 typedef struct NexaRecoveryReport { int attempted; int success; char phase[16]; char affected_path[512]; char reason[512]; char recommended_action[256]; } NexaRecoveryReport;
 typedef struct NexaCpuState { uint16_t pc; uint8_t accumulator,second_register; uint64_t instructions; size_t stack_depth; int halted; } NexaCpuState;
 NexaContext* nexa_context_create(void);
