@@ -12,6 +12,8 @@ int main() {
     const auto keyboardV4Path = std::filesystem::temp_directory_path() / "nexa-state-v4-keyboard.vm";
     const auto interruptPath = std::filesystem::temp_directory_path() / "nexa-state-v5-interrupt.vm";
     const auto debugPath = std::filesystem::temp_directory_path() / "nexa-state-v5-debug.vm";
+    const auto modePath = std::filesystem::temp_directory_path() / "nexa-state-v5-mode.vm";
+    const auto retryPath = std::filesystem::temp_directory_path() / "nexa-state-v5-retry.vm";
 
     // Preserve graphics cursor and color between instructions.
     nexa::VM graphics(1024);
@@ -20,17 +22,19 @@ int main() {
         {nexa::Opcode::Output, nexa::VM::GraphicsXPort},
         {nexa::Opcode::LoadImmediate, 9},
         {nexa::Opcode::Output, nexa::VM::GraphicsYPort},
+        {nexa::Opcode::LoadImmediate, 0},
+        {nexa::Opcode::Output, nexa::VM::GraphicsColorPort},
         {nexa::Opcode::Output, nexa::VM::GraphicsDrawPort},
         {nexa::Opcode::Halt, 0}
     });
-    for (int index = 0; index < 4; ++index) assert(graphics.stepInstruction());
+    for (int index = 0; index < 6; ++index) assert(graphics.stepInstruction());
     graphics.saveState(graphicsPath.string());
     nexa::VM restoredGraphics;
     restoredGraphics.loadState(graphicsPath.string());
     assert(restoredGraphics.stepInstruction());
     assert(!restoredGraphics.stepInstruction());
     assert(restoredGraphics.halted());
-    assert(restoredGraphics.pixel(7, 9));
+    assert(!restoredGraphics.pixel(7, 9)); // The saved black color must override v5's default white.
     assert(!restoredGraphics.pixel(8, 9));
 
     // Preserve queued keyboard data that has not yet been consumed.
@@ -110,8 +114,59 @@ int main() {
     assert(restoredDebug.stepInstruction());
     assert(restoredDebug.watchpointHit());
     assert(restoredDebug.readMemory(12) == 42);
-    assert(!restoredDebug.stepInstruction());
-    assert(restoredDebug.halted());
+    restoredDebug.saveState(debugPath.string());
+    nexa::VM restoredWatchpointHit;
+    restoredWatchpointHit.loadState(debugPath.string());
+    assert(restoredWatchpointHit.watchpointHit());
+    assert(restoredWatchpointHit.watchedAddress() == 12);
+    restoredWatchpointHit.run();
+    assert(restoredWatchpointHit.programCounter() == 2);
+    restoredWatchpointHit.clearWatchpoint(12);
+    assert(!restoredWatchpointHit.stepInstruction());
+    assert(restoredWatchpointHit.halted());
+
+    // Privilege mode is captured even when a checkpoint is taken inside a syscall.
+    nexa::VM privileged(1024);
+    privileged.loadProgram({
+        {nexa::Opcode::LoadImmediate, 1},
+        {nexa::Opcode::LoadBImmediate, 9},
+        {nexa::Opcode::Syscall, 0},
+        {nexa::Opcode::Halt, 0}
+    });
+    privileged.setSyscallHandler([&](std::uint8_t, std::uint8_t) {
+        assert(privileged.privilegeMode() == nexa::PrivilegeMode::Kernel);
+        privileged.saveState(modePath.string());
+        return static_cast<std::uint8_t>(10);
+    });
+    privileged.run();
+    nexa::VM restoredMode;
+    restoredMode.loadState(modePath.string());
+    assert(restoredMode.privilegeMode() == nexa::PrivilegeMode::Kernel);
+    assert(restoredMode.programCounter() == 3);
+    assert(!restoredMode.stepInstruction());
+    assert(restoredMode.halted());
+
+    // A retry checkpoint replays the current syscall and retains retry metadata.
+    nexa::VM retry;
+    retry.loadProgram({
+        {nexa::Opcode::Syscall, 0},
+        {nexa::Opcode::Halt, 0}
+    });
+    retry.setSyscallHandler([&](std::uint8_t, std::uint8_t) {
+        retry.retryCurrentInstruction();
+        retry.saveState(retryPath.string());
+        return static_cast<std::uint8_t>(99);
+    });
+    assert(retry.stepInstruction());
+    nexa::VM restoredRetry;
+    restoredRetry.loadState(retryPath.string());
+    restoredRetry.setSyscallHandler([](std::uint8_t, std::uint8_t) {
+        return static_cast<std::uint8_t>(99);
+    });
+    assert(restoredRetry.stepInstruction());
+    assert(restoredRetry.accumulator() == 0); // The saved retry flag wins over the callback result.
+    assert(!restoredRetry.stepInstruction());
+    assert(restoredRetry.halted());
 
     // NEXAST04 remains readable and defaults v5-only runtime fields.
     const auto v5Size = std::filesystem::file_size(graphicsPath);
@@ -133,7 +188,7 @@ int main() {
     }
     nexa::VM restoredV4;
     restoredV4.loadState(graphicsPath.string());
-    assert(restoredV4.programCounter() == 4);
+    assert(restoredV4.programCounter() == 6);
     assert(!restoredV4.pixel(7, 9));
     assert(restoredV4.breakpoints().empty());
     assert(restoredV4.deviceOutput().empty());
@@ -146,5 +201,7 @@ int main() {
     std::remove(keyboardV4Path.string().c_str());
     std::remove(interruptPath.string().c_str());
     std::remove(debugPath.string().c_str());
+    std::remove(modePath.string().c_str());
+    std::remove(retryPath.string().c_str());
     return 0;
 }
