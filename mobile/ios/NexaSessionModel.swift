@@ -92,7 +92,7 @@ final class NexaSessionModel: ObservableObject {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let vm = root.appendingPathComponent("session.vm").path
             let rc = vm.withCString { vmPath in root.path.withCString { diskPath in nexa_snapshot_save_bundle(context, session, vmPath, diskPath) } }
-            update(rc)
+            status = rc == 0 ? "Snapshot saved" : errorText()
         } catch { status = "Snapshot error: \(error.localizedDescription)" }
     }
     func restoreSnapshot() {
