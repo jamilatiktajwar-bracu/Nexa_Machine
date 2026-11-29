@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -27,7 +28,7 @@ void VM::setInterruptVector(std::uint8_t v,std::uint16_t a){if(a>=program_.size(
 void VM::triggerInterrupt(std::uint8_t v){auto it=interruptVectors_.find(v);if(it==interruptVectors_.end())throw std::runtime_error("Unhandled interrupt vector");if(stack_.size()>=StackLimit)throw std::runtime_error("Stack overflow");stack_.push_back(static_cast<std::uint16_t>(pc_));pc_=it->second;halted_=false;}
 void VM::saveState(const std::string&path)const{
  std::ofstream out(path,std::ios::binary);if(!out)throw std::runtime_error("Cannot write state file: "+path);
- const char magic[8]={'N','E','X','A','S','T','0','3'};out.write(magic,8);
+ const char magic[8]={'N','E','X','A','S','T','0','4'};out.write(magic,8);
  auto put=[&](auto v){out.write(reinterpret_cast<const char*>(&v),sizeof(v));};
  std::uint32_t ram=static_cast<std::uint32_t>(ram_.size()),prog=static_cast<std::uint32_t>(program_.size()),stk=static_cast<std::uint32_t>(stack_.size());
  std::uint64_t savedPc=pc_,savedCount=instructionCount_;std::uint8_t savedHalted=halted_?1:0,savedZero=zeroFlag_?1:0;
@@ -35,11 +36,19 @@ void VM::saveState(const std::string&path)const{
  out.write(reinterpret_cast<const char*>(ram_.data()),static_cast<std::streamsize>(ram_.size()));out.write(reinterpret_cast<const char*>(framebuffer_.data()),static_cast<std::streamsize>(framebuffer_.size()));
  for(auto i:program_){put(i.opcode);put(i.operand);}
  for(auto s:stack_)put(s);
+ const auto outputSize=static_cast<std::uint64_t>(deviceOutput_.size());
+ if(outputSize>static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
+  throw std::runtime_error("Console output is too large to snapshot");
+ put(outputSize);
+ if(outputSize)out.write(deviceOutput_.data(),static_cast<std::streamsize>(outputSize));
  if(!out)throw std::runtime_error("Failed writing state");
 }
 void VM::loadState(const std::string&path){
  std::ifstream in(path,std::ios::binary);if(!in)throw std::runtime_error("Cannot open state file: "+path);
- char magic[8];in.read(magic,8);if(!in||std::string(magic,8)!="NEXAST03")throw std::runtime_error("Invalid Nexa state file");
+ char magic[8];in.read(magic,8);if(!in)throw std::runtime_error("Invalid Nexa state file");
+ const std::string stateVersion(magic,8);
+ const bool hasSerializedOutput=stateVersion=="NEXAST04";
+ if(!hasSerializedOutput&&stateVersion!="NEXAST03")throw std::runtime_error("Invalid Nexa state file");
  auto get=[&](auto&v){in.read(reinterpret_cast<char*>(&v),sizeof(v));if(!in)throw std::runtime_error("Truncated state file");};
  std::uint32_t ram=0,prog=0,stk=0;std::uint8_t na=0,nb=0,nh=0,nz=0;std::uint64_t npc=0,ncount=0;
  get(ram);get(prog);get(stk);get(na);get(nb);get(npc);get(ncount);get(nh);get(nz);
@@ -48,8 +57,17 @@ void VM::loadState(const std::string&path){
  std::vector<std::uint8_t> nfb(ScreenWidth*ScreenHeight);in.read(reinterpret_cast<char*>(nfb.data()),static_cast<std::streamsize>(nfb.size()));if(!in)throw std::runtime_error("Truncated framebuffer");std::vector<Instruction> np;np.reserve(prog);
  for(std::uint32_t k=0;k<prog;++k){Instruction ins;get(ins.opcode);get(ins.operand);if(static_cast<unsigned>(ins.opcode)>static_cast<unsigned>(Opcode::Halt))throw std::runtime_error("Invalid opcode in state");np.push_back(ins);}
  std::vector<std::uint16_t> ns;ns.reserve(stk);for(std::uint32_t k=0;k<stk;++k){std::uint16_t val;get(val);ns.push_back(val);}
+ std::string newDeviceOutput;
+ if(hasSerializedOutput){
+  std::uint64_t outputSize=0;get(outputSize);
+  if(outputSize>static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())||
+     outputSize>static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
+   throw std::runtime_error("Invalid console output size in state");
+  newDeviceOutput.resize(static_cast<std::size_t>(outputSize));
+  if(outputSize){in.read(newDeviceOutput.data(),static_cast<std::streamsize>(outputSize));if(!in)throw std::runtime_error("Truncated console output in state");}
+ }
  char extra;if(in.read(&extra,1))throw std::runtime_error("Unexpected trailing state data");
- ram_=std::move(nr);framebuffer_=std::move(nfb);program_=std::move(np);stack_=std::move(ns);a_=na;b_=nb;pc_=static_cast<std::size_t>(npc);instructionCount_=static_cast<std::size_t>(ncount);halted_=nh!=0;zeroFlag_=nz!=0;
+ ram_=std::move(nr);framebuffer_=std::move(nfb);program_=std::move(np);stack_=std::move(ns);deviceOutput_=std::move(newDeviceOutput);a_=na;b_=nb;pc_=static_cast<std::size_t>(npc);instructionCount_=static_cast<std::size_t>(ncount);halted_=nh!=0;zeroFlag_=nz!=0;
 }
 void VM::step(){
  if(pc_>=program_.size())throw std::runtime_error("Program counter beyond program; missing HALT?");
