@@ -17,6 +17,9 @@ int main() {
     const auto vmPath = root / "guest.vm";
     const auto bundlePath = root / "bundle";
     const auto diskPath = root / "guest.disk";
+
+    fs::remove_all(root);
+    fs::create_directories(root);
     {
         std::ofstream disk(diskPath, std::ios::binary | std::ios::trunc);
         std::array<std::uint8_t, 512> zeroSector{};
@@ -24,9 +27,6 @@ int main() {
                    static_cast<std::streamsize>(zeroSector.size()));
         if (!disk) return 1;
     }
-
-    fs::remove_all(root);
-    fs::create_directories(root);
 
     NexaContext* context = nexa_context_create();
     if (!context) return 1;
