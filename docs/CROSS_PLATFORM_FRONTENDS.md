@@ -56,7 +56,9 @@ cmake --build build-core --target nexa_vm_core
 
 ## CI coverage
 
-GitHub Actions configures and builds the Qt desktop target and runs CTest on Linux, Windows and macOS. The macOS job also cross-compiles the iOS core and builds the SwiftUI app for the iOS simulator. The Linux job cross-compiles the Android JNI library and assembles the Compose debug APK. Consult the latest workflow run for actual platform-by-platform outcomes; a core-only cross-build does not prove that the complete native app builds.
+GitHub Actions configures and builds the Qt desktop target and runs CTest on Linux, Windows and macOS. The Linux job builds the Android JNI library and Compose debug APK, runs instrumentation, then launches the app, backgrounds it to persist a VM+disk bundle, force-stops it, and verifies the "Workspace restored" state after relaunch (including a repeated recovery cycle). The macOS job builds the iOS app for the simulator and runs an XCTest UI lifecycle check that backgrounds, terminates, and relaunches the app; the .xcresult bundle is uploaded as test evidence. Desktop packages are checked for required binaries and their SHA-256 metadata is verified before upload.
+
+These are CI test definitions, not evidence that the current revision has passed. Consult the latest workflow run for actual platform-by-platform outcomes. Simulator/emulator coverage does not replace physical-device testing, and no signed APK/AAB or signed iOS archive is produced by this workflow.
 
 
 ## Release gate follow-up
