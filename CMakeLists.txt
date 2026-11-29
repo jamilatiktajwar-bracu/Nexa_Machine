@@ -53,6 +53,10 @@ if(NEXA_BUILD_HOST_TOOLS)
   target_link_libraries(nexa_snapshot_running_restore_tests PRIVATE nexa_vm_core)
   target_include_directories(nexa_snapshot_running_restore_tests PRIVATE include)
   add_test(NAME nexa_snapshot_running_restore_tests COMMAND nexa_snapshot_running_restore_tests)
+  add_executable(nexa_snapshot_manifest_security_tests tests/snapshot_manifest_security_tests.cpp)
+  target_link_libraries(nexa_snapshot_manifest_security_tests PRIVATE nexa_vm_core)
+  target_include_directories(nexa_snapshot_manifest_security_tests PRIVATE include)
+  add_test(NAME nexa_snapshot_manifest_security_tests COMMAND nexa_snapshot_manifest_security_tests)
   add_executable(nexa_snapshot_journal_tests tests/snapshot_journal_tests.cpp)
   target_include_directories(nexa_snapshot_journal_tests PRIVATE include)
   add_test(NAME nexa_snapshot_journal_tests COMMAND nexa_snapshot_journal_tests)
@@ -86,7 +90,7 @@ if(NEXA_BUILD_HOST_TOOLS)
  # Keep assertions active in Release test binaries; several legacy tests use assert
  # to execute API calls, and NDEBUG would silently remove those calls.
  if(BUILD_TESTING)
-  foreach(test_target nexa_tests nexa_platform_tests nexa_disk_scheduler_tests nexa_session_tests nexa_snapshot_c_api_recovery_tests nexa_snapshot_running_restore_tests nexa_snapshot_journal_tests nexa_c_api_tests nexa_workspace_tests nexa_feature_tests nexa_kernel_tests nexa_memory_tests nexa_os_tests)
+  foreach(test_target nexa_tests nexa_platform_tests nexa_disk_scheduler_tests nexa_session_tests nexa_snapshot_c_api_recovery_tests nexa_snapshot_running_restore_tests nexa_snapshot_manifest_security_tests nexa_snapshot_journal_tests nexa_c_api_tests nexa_workspace_tests nexa_feature_tests nexa_kernel_tests nexa_memory_tests nexa_os_tests)
    if(TARGET ${test_target})
     if(MSVC)
      target_compile_options(${test_target} PRIVATE /UNDEBUG)
@@ -101,6 +105,7 @@ if(NEXA_BUILD_HOST_TOOLS)
    nexa_snapshot_journal_tests
    nexa_snapshot_c_api_recovery_tests
    nexa_snapshot_running_restore_tests
+   nexa_snapshot_manifest_security_tests
    nexa_c_api_tests
    PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
   )
