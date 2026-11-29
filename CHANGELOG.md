@@ -9,6 +9,9 @@
 - Added manual CI dispatch, explicit desktop OpenSSL dependencies, serial repeated snapshot crash tests, and SHA-256 verification for desktop, Android debug, and iOS simulator artifacts.
 - Clarified in platform documentation that C ABI/mobile bundle restore uses a durable transaction journal, whereas the Qt GUI bundle path currently provides in-process rollback only.
 - Updated cross-platform platform matrix and implementation status for Android and iOS frontends.
+- Added AndroidJUnit instrumentation for launcher visibility and background VM-plus-disk snapshot persistence.
+- Added opt-in, manual-only signed Android APK/AAB and iOS `.xcarchive` jobs gated by repository signing secrets; unsigned CI remains the default.
+- Added signature verification and SHA-256 artifact records for the optional signed mobile outputs.
 
 
 ## [2.32.0] - 2026-11-27
