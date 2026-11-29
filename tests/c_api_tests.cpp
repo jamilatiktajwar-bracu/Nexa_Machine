@@ -55,7 +55,9 @@ if(!std::filesystem::exists(committedGeneration)||orphanGeneration.empty()||
              <<"\\n";
     return 24;
 }
+std::cerr<<"[CAPI] generation cleanup save begin\\n";
 const int cleanupSaveResult=nexa_snapshot_save_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str());
+std::cerr<<"[CAPI] generation cleanup save result="<<cleanupSaveResult<<"\\n";
 if(cleanupSaveResult!=0){
     std::cerr<<"snapshot generation cleanup save failed: "<<nexa_last_error(c)<<"\\n";
     return 25;

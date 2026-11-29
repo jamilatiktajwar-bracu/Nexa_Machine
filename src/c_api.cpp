@@ -145,19 +145,41 @@ void pruneSnapshotGenerations(const std::filesystem::path& directory,
                               const std::filesystem::path& previousCommittedGeneration) noexcept {
     try {
         const auto root = directory / "generations";
-        if (!std::filesystem::exists(root)) return;
-        const auto active = std::filesystem::weakly_canonical(activeGeneration);
+        std::error_code rootError;
+        if (!std::filesystem::exists(root, rootError) || rootError) return;
+
+        // All candidates are created beneath this directory. Lexical path
+        // comparison avoids resolving each entry while Windows is enumerating
+        // the directory, and symlink_status below excludes directory links.
+        const auto active = activeGeneration.lexically_normal();
         const auto previous = previousCommittedGeneration.empty()
             ? std::filesystem::path{}
-            : std::filesystem::weakly_canonical(previousCommittedGeneration);
-        for (const auto& entry : std::filesystem::directory_iterator(root)) {
-            if (!entry.is_directory() || !entry.path().filename().string().starts_with("gen-"))
-                continue;
-            const auto candidate = std::filesystem::weakly_canonical(entry.path());
-            if (candidate == active || (!previous.empty() && candidate == previous))
-                continue;
-            std::error_code error;
-            std::filesystem::remove_all(entry.path(), error);
+            : previousCommittedGeneration.lexically_normal();
+
+        std::vector<std::filesystem::path> obsoleteGenerations;
+        {
+            // Keep enumeration and deletion separate. On Windows, removing a
+            // directory while its parent FindFirstFile iterator is still open
+            // can produce runner-specific filesystem failures.
+            for (const auto& entry : std::filesystem::directory_iterator(root)) {
+                std::error_code statusError;
+                const auto status = entry.symlink_status(statusError);
+                if (statusError || !std::filesystem::is_directory(status))
+                    continue;
+
+                if (!entry.path().filename().string().starts_with("gen-"))
+                    continue;
+
+                const auto candidate = entry.path().lexically_normal();
+                if (candidate == active || (!previous.empty() && candidate == previous))
+                    continue;
+                obsoleteGenerations.push_back(candidate);
+            }
+        }
+
+        for (const auto& candidate : obsoleteGenerations) {
+            std::error_code removeError;
+            std::filesystem::remove_all(candidate, removeError);
         }
         nexa::snapshot::syncDirectory(root);
     } catch (...) {
