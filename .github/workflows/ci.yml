@@ -106,7 +106,7 @@ jobs:
         shell: bash
         run: |
           pkg=$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)
-          sha256sum "$pkg" > release/SHA256SUMS
+          (cd release && sha256sum "$(basename "$pkg")" > SHA256SUMS)
           printf 'NexaMachine\\nVersion: %s\\nCommit: %s\\nPlatform: %s\\n' '${{ github.ref_name }}' '${{ github.sha }}' '${{ runner.os }}' > release/BUILDINFO.txt
       - name: Generate release metadata (Windows)
         if: runner.os == 'Windows'
@@ -218,29 +218,36 @@ jobs:
               cat /tmp/nexa-window.xml >&2 || true
               return 1
             }
-            assert_workspace_restored() {
-              if ! grep -Fq 'Workspace restored' /tmp/nexa-window.xml; then
-                echo 'Expected persisted workspace recovery after force-stop/relaunch' >&2
-                cat /tmp/nexa-window.xml >&2 || true
-                adb logcat -d -t 400 | tail -n 160 >&2
-                return 1
-              fi
+            wait_for_status() {
+              expected="$1"
+              for attempt in $(seq 1 30); do
+                adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
+                adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
+                if grep -Fq "$expected" /tmp/nexa-window.xml; then
+                  return 0
+                fi
+                sleep 1
+              done
+              echo "Expected app status not found: $expected" >&2
+              cat /tmp/nexa-window.xml >&2 || true
+              adb logcat -d -t 400 | tail -n 160 >&2
+              return 1
             }
             for cycle in 1 2; do
               adb shell am force-stop com.nexa.machine || true
               launch_and_capture_ui
               if [ "$cycle" -eq 1 ]; then
                 # Confirm app startup completed before asking Android to stop it.
-                grep -Fq 'Ready' /tmp/nexa-window.xml || grep -Fq 'Workspace restored' /tmp/nexa-window.xml
+                wait_for_status 'Ready'
               else
-                assert_workspace_restored
+                wait_for_status 'Workspace restored'
               fi
               adb shell input keyevent KEYCODE_HOME
               sleep 3
               adb shell am force-stop com.nexa.machine
             done
             launch_and_capture_ui
-            assert_workspace_restored
+            wait_for_status 'Workspace restored'
 
   ios-simulator:
     timeout-minutes: 60
