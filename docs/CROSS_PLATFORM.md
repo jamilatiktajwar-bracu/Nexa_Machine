@@ -41,4 +41,4 @@ iOS is not a desktop port: background execution, storage, memory, JIT restrictio
 6. Distribution: signed builds, release artifacts, checksums and platform installation instructions.
 
 ## Current reality
-The repository currently builds a C++20 CLI and optional Qt6 desktop executable. The iOS frontend, release packaging, and automated Windows/macOS builds are **planned, not yet implemented**. Keep status accurate in release notes.
+The repository contains a C++20 VM core and CLI, an optional Qt6 desktop frontend, an Android Jetpack Compose/JNI app, and an iOS SwiftUI/C-ABI app. GitHub Actions is configured for Linux/Windows/macOS desktop builds and packaging checks, Android emulator launch/force-stop/recovery checks, and iOS simulator lifecycle UI tests. These are configured gates, not proof that a particular run passed. Release signing, notarization, store delivery, and physical-device acceptance remain separate work.
