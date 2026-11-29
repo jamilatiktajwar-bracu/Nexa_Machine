@@ -30,6 +30,12 @@ class NexaLaunchInstrumentedTest {
         instrumentation.startActivitySync(launchIntent)
 
         val device = UiDevice.getInstance(instrumentation)
+        fun dismissSystemUiAnr(): Boolean {
+            val waitButton = device.findObject(By.res("android", "aerr_wait")) ?: return false
+            waitButton.click()
+            SystemClock.sleep(1_000)
+            return true
+        }
         device.waitForIdle(10_000)
         val launcherDeadline = SystemClock.uptimeMillis() + 45_000
         var launcherVisible = false
@@ -37,14 +43,7 @@ class NexaLaunchInstrumentedTest {
             // Hosted emulators occasionally display a transient System UI ANR
             // dialog while starting Compose. Choose Wait rather than dismissing
             // the app so the launch/recovery test can continue and report state.
-            val anrVisible = device.wait(
-                Until.hasObject(By.textContains("isn't responding")), 300
-            )
-            if (anrVisible) {
-                device.findObject(By.text("Wait"))?.click()
-                device.waitForIdle(5_000)
-                continue
-            }
+            if (dismissSystemUiAnr()) continue
             launcherVisible = device.wait(
                 Until.hasObject(By.text("Nexa Machine")), 1_000
             )
@@ -65,11 +64,7 @@ class NexaLaunchInstrumentedTest {
         val readyDeadline = SystemClock.uptimeMillis() + 45_000
         var appReady = false
         while (!appReady && SystemClock.uptimeMillis() < readyDeadline) {
-            if (device.wait(Until.hasObject(By.textContains("isn't responding")), 300)) {
-                device.findObject(By.text("Wait"))?.click()
-                device.waitForIdle(5_000)
-                continue
-            }
+            if (dismissSystemUiAnr()) continue
             appReady = device.wait(Until.hasObject(By.text("Ready")), 1_000) ||
                 device.wait(Until.hasObject(By.text("Workspace restored")), 1_000)
         }
