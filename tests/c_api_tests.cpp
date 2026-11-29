@@ -74,7 +74,7 @@ if(!committedStillExists||orphanStillExists){
     return 26;
 }
 {std::size_t generations=0;for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::path(bundleDir)/"generations"))if(entry.is_directory())++generations;
- if(generations!=2){std::cerr<<"expected two retained generations, found "<<generations<<"\\n";return 27;}}
+ if(generations!=2){std::cerr<<"expected two retained generations, found "<<generations<<"\\n";return 27;}}std::cerr<<"[CAPI] generation retention checks complete\\n";
 std::cerr<<"[CAPI] failpoint2 disk mutation begin\\n";sector.fill(0x55);assert(nexa_disk_write_sector(c,guestId,1,sector.data())==0);assert(nexa_disk_flush(c,guestId)==0);std::cerr<<"[CAPI] failpoint2 disk mutation complete\\n";
 std::cerr<<"[CAPI] save failpoint2 begin\\n";const int saveFailpointTwoResult=nexa_snapshot_save_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str());std::cerr<<"[CAPI] save failpoint2 result="<<saveFailpointTwoResult<<" error="<<nexa_last_error(c)<<"\\n";assert(saveFailpointTwoResult<0);nexa_snapshot_test_set_save_failpoint(0);
 {
@@ -95,13 +95,13 @@ std::cerr<<"[CAPI] save failpoint2 begin\\n";const int saveFailpointTwoResult=ne
     std::filesystem::remove(std::filesystem::path(bundleDir)/"manifest.txt");
     std::filesystem::rename(manifestTemp,std::filesystem::path(bundleDir)/"manifest.txt");std::cerr<<"[CAPI] v1 manifest published\\n";
 }
-assert(nexa_snapshot_restore_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())==0);
-NexaRecoveryReport restoreReport{};assert(nexa_snapshot_recovery_report_get(c,&restoreReport)==0&&restoreReport.attempted==1&&restoreReport.success==1&&std::strcmp(restoreReport.phase,"RESTORED")==0);sector.fill(0);assert(nexa_disk_read_sector(c,guestId,1,sector.data())==0&&sector[0]==0x7c);
+std::cerr<<"[CAPI] v1 restore after legacy manifest begin\\n";const int restoreV1AfterRewrite=nexa_snapshot_restore_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str());std::cerr<<"[CAPI] v1 restore after legacy manifest result="<<restoreV1AfterRewrite<<" error="<<nexa_last_error(c)<<"\\n";assert(restoreV1AfterRewrite==0);
+NexaRecoveryReport restoreReport{};assert(nexa_snapshot_recovery_report_get(c,&restoreReport)==0&&restoreReport.attempted==1&&restoreReport.success==1&&std::strcmp(restoreReport.phase,"RESTORED")==0);std::cerr<<"[CAPI] v1 restore report verified\\n";sector.fill(0);assert(nexa_disk_read_sector(c,guestId,1,sector.data())==0&&sector[0]==0x7c);
 /* Inject failures at both restore commit boundaries and verify live state rollback. */
-sector.fill(0x44);assert(nexa_disk_write_sector(c,guestId,1,sector.data())==0);assert(nexa_disk_flush(c,guestId)==0);
-uint8_t rollbackMemory=0;assert(nexa_memory_read(c,guestId,0,&rollbackMemory)==0);
+std::cerr<<"[CAPI] rollback state mutation begin\\n";sector.fill(0x44);assert(nexa_disk_write_sector(c,guestId,1,sector.data())==0);assert(nexa_disk_flush(c,guestId)==0);std::cerr<<"[CAPI] rollback state mutation complete\\n";
+uint8_t rollbackMemory=0;assert(nexa_memory_read(c,guestId,0,&rollbackMemory)==0);std::cerr<<"[CAPI] rollback memory captured\\n";
 std::cerr<<"[CAPI] rollback failpoint 1\\n";nexa_snapshot_test_set_failpoint(1);assert(nexa_snapshot_restore_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())<0);assert(nexa_snapshot_recovery_report_get(c,&restoreReport)==0&&restoreReport.attempted==1&&restoreReport.success==0&&std::strcmp(restoreReport.phase,"RESTORE_FAILED")==0&&std::strlen(restoreReport.reason)>0&&std::strlen(restoreReport.recommended_action)>0&&std::strcmp(restoreReport.affected_path,vmSnapshot.c_str())==0);
-sector.fill(0);assert(nexa_disk_read_sector(c,guestId,1,sector.data())==0&&sector[0]==0x44);uint8_t afterRollback=0;assert(nexa_memory_read(c,guestId,0,&afterRollback)==0&&afterRollback==rollbackMemory);
+sector.fill(0);assert(nexa_disk_read_sector(c,guestId,1,sector.data())==0&&sector[0]==0x44);std::cerr<<"[CAPI] rollback failpoint1 disk verified\\n";uint8_t afterRollback=0;assert(nexa_memory_read(c,guestId,0,&afterRollback)==0&&afterRollback==rollbackMemory);
 std::cerr<<"[CAPI] rollback failpoint 2\\n";nexa_snapshot_test_set_failpoint(2);assert(nexa_snapshot_restore_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())<0);assert(nexa_snapshot_recovery_report_get(c,&restoreReport)==0&&restoreReport.attempted==1&&restoreReport.success==0&&std::strcmp(restoreReport.phase,"RESTORE_FAILED")==0&&std::strlen(restoreReport.reason)>0&&std::strlen(restoreReport.recommended_action)>0&&std::strcmp(restoreReport.affected_path,vmSnapshot.c_str())==0);
 sector.fill(0);
 const int secondRollbackRead = nexa_disk_read_sector(c,guestId,1,sector.data());
