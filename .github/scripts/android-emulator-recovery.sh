@@ -79,7 +79,9 @@ dump_nexa_ui() {
 }
 wait_for_activity_focus() {
   for attempt in $(seq 1 90); do
-    if adb shell dumpsys window 2>/dev/null | grep -Fq 'com.nexa.machine/.MainActivity'; then
+    local focused
+    focused="$(adb shell dumpsys window 2>/dev/null | grep 'mCurrentFocus=Window' | tr -d '\r' || true)"
+    if printf '%s' "$focused" | grep -Eq 'com\.nexa\.machine/.+MainActivity'; then
       return 0
     fi
     sleep 2
@@ -93,10 +95,16 @@ launch_and_capture_ui() {
   # on a loaded emulator; wait for focus before asking UIAutomator for a dump.
   adb shell am start -n com.nexa.machine/.MainActivity >/tmp/nexa-am-start.txt 2>&1 || true
   wait_for_activity_focus
-  dump_nexa_ui
-  if grep -Fq 'Nexa Machine' /tmp/nexa-window.xml; then
-    return 0
-  fi
+  for attempt in $(seq 1 24); do
+    dump_nexa_ui
+    if grep -Fq 'Nexa Machine' /tmp/nexa-window.xml; then
+      return 0
+    fi
+    if dismiss_system_ui_anr; then
+      continue
+    fi
+    sleep 5
+  done
   echo 'Nexa launcher UI did not become visible after Activity focus' >&2
   cat /tmp/nexa-window.xml >&2 || true
   cat /tmp/nexa-am-start.txt >&2 || true
