@@ -148,13 +148,12 @@ void pruneSnapshotGenerations(const std::filesystem::path& directory,
         std::error_code rootError;
         if (!std::filesystem::exists(root, rootError) || rootError) return;
 
-        // All candidates are created beneath this directory. Lexical path
-        // comparison avoids resolving each entry while Windows is enumerating
-        // the directory, and symlink_status below excludes directory links.
-        const auto active = activeGeneration.lexically_normal();
+        // Resolve symlink aliases (notably macOS /var -> /private/var) so
+        // committed generation paths compare equal to iterator entry paths.
+        const auto active = std::filesystem::weakly_canonical(activeGeneration);
         const auto previous = previousCommittedGeneration.empty()
             ? std::filesystem::path{}
-            : previousCommittedGeneration.lexically_normal();
+            : std::filesystem::weakly_canonical(previousCommittedGeneration);
 
         std::vector<std::filesystem::path> obsoleteGenerations;
         {
@@ -170,10 +169,16 @@ void pruneSnapshotGenerations(const std::filesystem::path& directory,
                 if (!entry.path().filename().string().starts_with("gen-"))
                     continue;
 
-                const auto candidate = entry.path().lexically_normal();
-                if (candidate == active || (!previous.empty() && candidate == previous))
+                std::error_code canonicalError;
+                const auto canonicalCandidate =
+                    std::filesystem::weakly_canonical(entry.path(), canonicalError);
+                if (canonicalError)
                     continue;
-                obsoleteGenerations.push_back(candidate);
+
+                if (canonicalCandidate == active ||
+                    (!previous.empty() && canonicalCandidate == previous))
+                    continue;
+                obsoleteGenerations.push_back(entry.path());
             }
         }
 
