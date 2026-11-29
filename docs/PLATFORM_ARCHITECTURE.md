@@ -4,26 +4,26 @@
 The portable C++20 core owns instruction execution, guest memory, assembly parsing, virtual disk format, VM state serialization, workspace/profile configuration, and deterministic tests. Host UI code should call a narrow façade and never duplicate instruction semantics.
 
 ## Desktop (current prototype)
-The optional Qt 6 Widgets application provides profiles, source editing, single-step, timer-driven execution, pause/resume, stop/reset, breakpoints, framebuffer display, memory inspection, named snapshots, and virtual-disk image inspection/initialization/import/export. This is a desktop prototype; packaging and GUI CI coverage remain incomplete.
+The optional Qt 6 Widgets application provides profiles, source editing, single-step, timer-driven execution, pause/resume, stop/reset, breakpoints, framebuffer display, memory inspection, named snapshots, and virtual-disk image inspection/initialization/import/export. The multi-session workspace also provides independent VM tabs, disk devices and cooperative disk operations. CI configures the Qt frontend on Linux, Windows and macOS, performs launch checks, stages installation and inspects package archives; each run's outcome still needs review.
 
-## Mobile frontend (architecture only; not implemented)
-- iOS/iPadOS: SwiftUI shell with a touch-first session list, source editor, compact register/status dashboard, snapshot actions, and sandbox document picker. The portable core can be wrapped through a C ABI or Objective-C++ bridge; UI and document access remain native.
-- Android: Kotlin/Compose frontend with the same session-oriented façade and Storage Access Framework for images/files.
-- Mobile execution should be bounded and cooperative, with background execution limitations respected; do not promise a VM keeps running after the OS suspends the app.
-- The C ABI in `include/nexa/c_api.h` is now the initial native binding surface for session create/remove, source load, lifecycle, step/run, info, memory access, keyboard input, breakpoints, framebuffer access, and snapshots. Both mobile frontends can consume the same serialized profile and snapshot formats where practical, with versioning and explicit compatibility checks.
+## Mobile frontends (implemented prototypes)
+- iOS/iPadOS: the SwiftUI app wraps the portable C ABI through a bridging header. It provides assembly editing, run/step/pause/stop/reset, guest console and keyboard input, disk-image import through the document picker, disk attach/detach, VM-plus-disk bundle save/restore, and a background snapshot save hook.
+- Android: the Jetpack Compose app uses the NDK/JNI bridge and Storage Access Framework. It provides the same core execution controls, guest console/input, disk attachment and flush/detach, local VM-plus-disk bundle save/restore, and an `ON_STOP` persistence hook.
+- Mobile execution is bounded and cooperative. Neither app promises that the VM continues running while its host OS suspends or terminates the app.
+- The C ABI in `include/nexa/c_api.h` provides session lifecycle, status, RAM, console, keyboard, breakpoints, framebuffer, VM snapshots, disk devices, cooperative guest-disk I/O, and coordinated VM-plus-disk bundle recovery. UI and storage permissions remain native to each platform.
 
-## Multi-session GUI integration (planned)
-The portable `SessionManager` registry now owns independent VM instances and stable IDs, names, lifecycle state, program-loaded status, RAM metadata, execution count, and snapshot operations. It supports start, cooperative bounded run, pause/resume, stop/reset, step, breakpoint-aware run, and independent state inspection. It is not yet connected to Qt session tabs or profile/disk ownership. The GUI should switch sessions without sharing registers or guest RAM. A future public API should expose create/load/start/pause/resume/stop/reset, step, status, memory inspection, event subscription, disk attach/detach, snapshot operations, and typed errors.
+## Multi-session GUI integration (implemented prototype)
+The portable `SessionManager` registry owns independent VM instances and stable IDs, names, lifecycle state, program-loaded status, RAM metadata, execution count, and snapshot operations. The Qt multi-session workspace connects independent tabs to session execution, editors, RAM preview, disk registries and cooperative disk queues. Further work is focused on richer UI acceptance tests, session catalogues, event reporting, and platform-specific persistence UX.
 
 ## Storage safety
-Disk import validates file size against configured capacity before writing. Export should be explicit and destination-selected. Profile clone/import allocates a fresh disk path. VM execution snapshots and disk images are separate until a future coordinated bundle format exists.
+Disk import validates file size against configured capacity before writing. Export should be explicit and destination-selected. Profile clone/import allocates a fresh disk path. VM-plus-disk bundle snapshots now coordinate VM state and all attached disk images with a manifest, checksums, rollback backups, a durable transaction journal, and restart recovery. The checksum is for accidental-corruption detection, not cryptographic authenticity; the bundle mechanism is not a substitute for testing every storage device and power-loss scenario.
 
-## Roadmap
-1. Connect the new SessionManager to Qt and add independent VM tabs.
-2. Add virtual disk attach/detach and persistent guest block-device integration.
-3. Create native iOS/iPadOS and Android shells around the shared core.
-4. Package signed desktop installers and mobile app builds, with platform-specific permissions and sandbox handling.
-5. Add CI coverage for desktop GUI and mobile toolchains.
+## Remaining roadmap
+1. Obtain green CI evidence for the full desktop/mobile matrix and fix platform-specific failures.
+2. Expand desktop GUI interaction and installation tests beyond process-liveness smoke checks.
+3. Complete signed Android APK/AAB and signed iOS archive workflows with controlled secrets and provisioning.
+4. Add signed/notarized desktop distribution where supported, plus reproducible release metadata and SBOM/license inventory.
+5. Validate persistence and storage recovery on physical devices and representative filesystems.
 
 
 ## Desktop multi-session workspace
