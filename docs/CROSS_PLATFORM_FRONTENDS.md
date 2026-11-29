@@ -10,9 +10,9 @@ The GUI and C ABI use the same `GuestDiskQueue` descriptor parser/FIFO implement
 
 ## Snapshot integrity and recovery
 
-Qt and C ABI snapshot bundles contain VM state, disk image copies, and a manifest recording bundle version, file sizes, and 64-bit FNV-1a checksums. Restore validates the bundle before applying it and uses local rollback copies if a subsequent apply/load step fails.
+Qt desktop and mobile C ABI snapshot bundles contain VM state, disk image copies, and a manifest recording bundle version, file sizes, and 64-bit FNV-1a checksums. Both validate the bundle before applying it and keep local rollback copies for handled apply/load failures. The C ABI restore path additionally uses a coordinated transaction journal, per-disk journal links, and a VM commit marker; its subprocess tests exercise recovery after abrupt process termination. The Qt GUI restore path currently has in-process rollback only and is not journaled for abrupt process death.
 
-FNV-1a is an accidental-corruption check, not a cryptographic authenticity mechanism. Do not load untrusted VM state files. Rollback is local to one process and cannot guarantee recovery from power loss or storage-device failure during restore.
+FNV-1a is an accidental-corruption check, not a cryptographic authenticity mechanism. Do not load untrusted VM state files. Even the journaled C ABI path does not claim protection against every power-loss, filesystem, or storage-device failure.
 
 ## Session persistence
 
@@ -22,7 +22,7 @@ On session-tab close, the GUI saves VM state, editor source and attached disk re
 
 The XcodeGen project is in `mobile/ios/project.yml`. Its pre-build script compiles `nexa_vm_core` for the active iOS device/simulator SDK and architecture, then links it through `Nexa-Bridging-Header.h`.
 
-The current SwiftUI app provides assembly editing, load/run/pause/step/reset/stop, keyboard input, and guest console output. Desktop disk-image management, workspace persistence and bundle snapshot controls are not yet exposed in the iOS UI.
+The current SwiftUI app provides assembly editing, load/run/pause/step/reset/stop, keyboard input, guest console output, document-picker disk import, disk attach/detach, VM-plus-disk bundle save/restore, and a background snapshot save hook. Session data is stored in the app's documents sandbox; it is not an iCloud or cross-device sync service.
 
 Build on macOS with Xcode and XcodeGen:
 
