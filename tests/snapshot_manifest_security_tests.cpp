@@ -88,6 +88,9 @@ int main() {
                          std::istreambuf_iterator<char>());
     if (manifestInput.bad() || original.empty())
         return fail("could not read the valid snapshot manifest");
+    manifestInput.close();
+    if (manifestInput.fail())
+        return fail("could not close the valid snapshot manifest before replacement");
 
     std::istringstream records(original);
     std::string header, vmRecord, diskRecord;

@@ -88,6 +88,9 @@ std::cerr<<"[CAPI] save failpoint2 begin\\n";const int saveFailpointTwoResult=ne
     assert(manifest&&magic=="NEXA_BUNDLE"&&version==2&&kind=="VM");
     manifest>>kind>>device>>std::quoted(diskRelative)>>diskSize>>diskHash;std::cerr<<"[CAPI] legacy manifest disk parse kind="<<kind<<" device="<<device<<"\\n";
     assert(manifest&&kind=="DISK"&&device==0);
+    manifest.close();
+    if (manifest.fail()) { std::cerr<<"[CAPI] failed closing legacy manifest input\\n"; return 28; }
+    std::cerr<<"[CAPI] legacy manifest input closed before replacement\\n";
     std::cerr<<"[CAPI] v1 compatibility VM copy begin\\n";std::filesystem::copy_file(std::filesystem::path(bundleDir)/vmRelative,vmSnapshot,std::filesystem::copy_options::overwrite_existing);std::cerr<<"[CAPI] v1 compatibility VM copy done\\n";
     std::filesystem::copy_file(std::filesystem::path(bundleDir)/diskRelative,std::filesystem::path(bundleDir)/"device-0.disk",std::filesystem::copy_options::overwrite_existing);std::cerr<<"[CAPI] v1 compatibility disk copy done\\n";
     auto manifestTemp=std::filesystem::path(bundleDir)/"manifest.txt";manifestTemp += ".tmp";
