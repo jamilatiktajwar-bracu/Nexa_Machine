@@ -18,7 +18,7 @@ struct SessionView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                Text(model.status).font(.caption).foregroundStyle(.secondary)
+                Text(model.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("nexa-app-status")
                 Text(model.diskStatus).font(.caption2).foregroundStyle(.secondary)
                 if !model.recoveryReport.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
