@@ -49,3 +49,10 @@ Use `nexa_snapshot_save_bundle` to flush all currently attached disks, save VM e
 ## Recovery diagnostics
 
 Call `nexa_snapshot_recovery_report_get` after session startup recovery or bundle restore. The report contains whether recovery was attempted, whether it succeeded, a phase, affected path, reason, and recommended action. Treat `RESTORE_FAILED` as a failed restore even when local rollback appears to have completed; inspect the reported error and verify the live VM/disk state before continuing. A `RESTORED` result means the bundle was validated and applied by the C ABI path, not that physical storage durability or authenticity has been proven.
+
+
+## VM state compatibility and lifecycle safety
+
+The VM state payload uses the `NEXAST04` format, which preserves guest console output alongside the CPU, RAM, stack, program, and framebuffer state. The reader continues to accept `NEXAST03` files; those older snapshots load with an empty console-output buffer because that field was not serialized by the legacy format.
+
+Bundle restore and startup recovery are not allowed while the target session is in the `Running` state. Pause the session first. The C ABI checks this before replaying journals, replacing disk images, or loading the VM state so a rejected operation leaves the live session unchanged.

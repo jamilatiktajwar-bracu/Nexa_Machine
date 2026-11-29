@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased] — Cross-platform recovery and CI hardening
+- Extended VM state to preserve console output in `NEXAST04`, retaining `NEXAST03` read compatibility with a legacy-format regression fixture.
+- Added a restore/recovery preflight that rejects operations on running sessions before any VM or disk mutation, with a dedicated CTest preserving live RAM and lifecycle state.
+- Hardened snapshot-generation pruning across macOS canonical-path aliases while closing directory enumeration before deleting obsolete generations.
+- Changed Android emulator launcher smoke to start the Activity asynchronously and verify UI visibility with a longer bounded poll, avoiding false failures on cold emulator starts.
 - Corrected C API snapshot recovery diagnostics so successful bundle restores report `RESTORED`, while handled validation/apply failures report `RESTORE_FAILED` with the failure reason and recommended action.
 - Added regression assertions for recovery phase, affected snapshot path, failure reason, and actionable guidance at both injected restore rollback boundaries.
 - Made Windows durable journal flush use the wide-character `_wopen` API and added a Unicode-path regression check.
