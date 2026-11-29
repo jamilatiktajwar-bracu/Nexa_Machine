@@ -21,7 +21,7 @@
 #include <string>
 #include <vector>
 using DiskRequest=nexa::GuestDiskRequest;
-struct NexaContext {std::recursive_mutex snapshotMutex;nexa::GuestDiskQueue diskQueue;std::map<uint64_t,DiskRequest> diskRequests;std::deque<uint64_t> diskRequestOrder;nexa::SessionManager sessions;std::map<uint64_t,std::string> ids;std::map<uint64_t,std::map<uint32_t,std::unique_ptr<nexa::VirtualDisk>>> disks;std::map<uint64_t,std::map<uint32_t,std::string>> diskPaths;uint64_t next{1};std::string error;NexaRecoveryReport recoveryReport{};};
+struct NexaContext {std::recursive_mutex apiMutex;nexa::GuestDiskQueue diskQueue;std::map<uint64_t,DiskRequest> diskRequests;std::deque<uint64_t> diskRequestOrder;nexa::SessionManager sessions;std::map<uint64_t,std::string> ids;std::map<uint64_t,std::map<uint32_t,std::unique_ptr<nexa::VirtualDisk>>> disks;std::map<uint64_t,std::map<uint32_t,std::string>> diskPaths;uint64_t next{1};std::string error;NexaRecoveryReport recoveryReport{};};
 namespace {
 #ifdef NEXA_ENABLE_TEST_HOOKS
 int snapshotRestoreFailpoint = 0;
@@ -45,7 +45,7 @@ void rememberDiskRequest(NexaContext* c, const DiskRequest& request) {
             c->diskRequests.erase(entry);
     }
 }
-template<class F>int guard(NexaContext*c,F&&fn){if(!c)return -1;try{fn();c->error.clear();return 0;}catch(const std::exception&e){c->error=e.what();return -1;}catch(...){c->error="Unknown Nexa error";return -1;}}
+template<class F>int guard(NexaContext*c,F&&fn){if(!c)return -1;std::lock_guard<std::recursive_mutex> apiLock(c->apiMutex);try{fn();c->error.clear();return 0;}catch(const std::exception&e){c->error=e.what();return -1;}catch(...){c->error="Unknown Nexa error";return -1;}}
 std::string session(NexaContext*c,uint64_t id){auto it=c->ids.find(id);if(it==c->ids.end())throw std::out_of_range("Unknown C API session handle");return it->second;}
 uint64_t checksumFile(const std::filesystem::path& path){std::ifstream in(path,std::ios::binary);if(!in)throw std::runtime_error("Cannot open snapshot file for checksum: "+path.string());uint64_t hash=14695981039346656037ull;char buffer[8192];while(in){in.read(buffer,sizeof(buffer));for(std::streamsize i=0;i<in.gcount();++i){hash^=static_cast<unsigned char>(buffer[i]);hash*=1099511628211ull;}}if(!in.eof())throw std::runtime_error("Snapshot checksum read failed");return hash;}
 struct SnapshotDiskRecord {
@@ -316,6 +316,7 @@ return guard(c,[&]{
 }
 int nexa_snapshot_recover_bundle(NexaContext*c,uint64_t id,const char*vmPath,const char*diskDirectory){
 if(!c)return -1;
+std::lock_guard<std::recursive_mutex> apiLock(c->apiMutex);
 std::memset(&c->recoveryReport,0,sizeof(c->recoveryReport));
 c->recoveryReport.attempted=1;
 std::string phase="UNKNOWN", affected=vmPath?vmPath:"";
@@ -330,6 +331,7 @@ return result;
 int nexa_snapshot_recovery_report_get(NexaContext*c,NexaRecoveryReport*out){return guard(c,[&]{if(!out)throw std::invalid_argument("Recovery report output pointer is null");*out=c->recoveryReport;});}
 int nexa_snapshot_restore_bundle(NexaContext*c,uint64_t id,const char*vmPath,const char*diskDirectory){
 if(!c)return -1;
+std::lock_guard<std::recursive_mutex> apiLock(c->apiMutex);
 std::memset(&c->recoveryReport,0,sizeof(c->recoveryReport));
 const int result=guard(c,[&]{std::lock_guard<std::recursive_mutex> snapshotLock(c->snapshotMutex);if(!vmPath||!*vmPath||!diskDirectory||!*diskDirectory)throw std::invalid_argument("Snapshot paths must not be empty");auto key=session(c,id);if(nexa_snapshot_recover_bundle(c,id,vmPath,diskDirectory)!=0)throw std::runtime_error("Unable to recover pending snapshot transaction before restore: "+std::string(nexa_last_error(c)));const auto dir=std::filesystem::path(diskDirectory);const auto manifest=readSnapshotBundleManifest(dir,vmPath);const auto vmFile=manifest.vmFile;if(!std::filesystem::exists(vmFile)||std::filesystem::file_size(vmFile)!=manifest.vmSize||checksumFile(vmFile)!=manifest.vmChecksum)throw std::runtime_error("VM snapshot size or checksum mismatch");auto pi=c->diskPaths.find(id);const size_t attached=pi==c->diskPaths.end()?0:pi->second.size();if(manifest.disks.size()!=attached)throw std::runtime_error("Snapshot disk set does not match attached devices");if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){auto entry=manifest.disks.find(device);if(entry==manifest.disks.end()||!std::filesystem::exists(entry->second.file)||std::filesystem::file_size(entry->second.file)!=entry->second.size||checksumFile(entry->second.file)!=entry->second.checksum)throw std::runtime_error("Disk snapshot size or checksum mismatch for device "+std::to_string(device));}// Recover pending disk journals before reusing the rollback directory; otherwise an interrupted restore backup could be deleted.
 bool recoveredPending=false;if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){(void)device;const auto pending=std::filesystem::path(path+".nexa-journal");if(std::filesystem::exists(pending)){nexa::snapshot::recover(pending);recoveredPending=true;}}if(recoveredPending){auto di=c->disks.find(id);if(di!=c->disks.end())for(const auto&[device,disk]:di->second){(void)device;disk->load();}}
