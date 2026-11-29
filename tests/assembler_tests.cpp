@@ -24,10 +24,15 @@ int main(){
  auto io=nexa::parseAssembly("IN A, 0\nOUT A, 1\nHALT\n");vm2.loadProgram(io);vm2.queueKeyboardInput("Z");capture.str("");old=std::cout.rdbuf(capture.rdbuf());vm2.run();std::cout.rdbuf(old);assert(vm2.deviceOutput()=="Z");assert(capture.str()=="Z");vm2.saveState("nexa_io_snapshot.state");nexa::VM restoredIo;restoredIo.loadState("nexa_io_snapshot.state");assert(restoredIo.deviceOutput()=="Z");assert(restoredIo.halted());
 // A v3 state ends immediately after the stack. Verify the legacy reader
 // ignores the v4 console-output trailer and restores all older VM fields.
-const auto v4StateSize=std::filesystem::file_size("nexa_io_snapshot.state");
-assert(v4StateSize>sizeof(std::uint64_t)+1);
+const auto v5StateSize=std::filesystem::file_size("nexa_io_snapshot.state");
+constexpr std::uint64_t v5ExtendedTrailerBytes =
+    sizeof(std::uint64_t) + 7 * sizeof(std::uint8_t) +
+    sizeof(std::uint16_t) + sizeof(std::uint64_t) +
+    sizeof(std::uint32_t) + sizeof(std::uint32_t);
+constexpr std::uint64_t v4OutputTrailerBytes = sizeof(std::uint64_t) + 1;
+assert(v5StateSize > v5ExtendedTrailerBytes + v4OutputTrailerBytes);
 std::filesystem::resize_file("nexa_io_snapshot.state",
-    v4StateSize-sizeof(std::uint64_t)-1);
+    v5StateSize - v5ExtendedTrailerBytes - v4OutputTrailerBytes);
 {
  std::fstream legacyState("nexa_io_snapshot.state",
      std::ios::in|std::ios::out|std::ios::binary);

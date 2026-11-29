@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased] — Cross-platform recovery and CI hardening
+- Introduced `NEXAST05` VM snapshots for queued keyboard input, graphics cursor/color, breakpoints, watchpoints, interrupt vectors/stack, privilege mode, and instruction retry metadata; retained `NEXAST04` and `NEXAST03` read compatibility.
+- Added VM-state round-trip tests for keyboard, graphics, interrupt return, breakpoint/watchpoint state, and the `NEXAST04` compatibility defaults; updated the `NEXAST03` fixture to strip the complete v5 extension.
 - Added C API manifest-security regression coverage for path traversal and duplicate device IDs; failed restores must preserve current RAM and disk bytes before a valid retry succeeds.
 - Extended running-session restore/recovery tests to verify attached disk sectors remain unchanged along with VM RAM and lifecycle state.
 - Extended VM state to preserve console output in `NEXAST04`, retaining `NEXAST03` read compatibility with a legacy-format regression fixture.
