@@ -9,6 +9,7 @@
 int main() {
     const auto graphicsPath = std::filesystem::temp_directory_path() / "nexa-state-v5-graphics.vm";
     const auto inputPath = std::filesystem::temp_directory_path() / "nexa-state-v5-keyboard.vm";
+    const auto keyboardV4Path = std::filesystem::temp_directory_path() / "nexa-state-v4-keyboard.vm";
     const auto interruptPath = std::filesystem::temp_directory_path() / "nexa-state-v5-interrupt.vm";
     const auto debugPath = std::filesystem::temp_directory_path() / "nexa-state-v5-debug.vm";
 
@@ -47,17 +48,17 @@ int main() {
     assert(restoredKeyboard.stepInstruction());
     assert(!restoredKeyboard.stepInstruction());
     assert(restoredKeyboard.deviceOutput() == "K");
-    restoredKeyboard.saveState(keyboardPath.string());
-    const auto keyboardV5Size = std::filesystem::file_size(keyboardPath);
+    restoredKeyboard.saveState(keyboardV4Path.string());
+    const auto keyboardV5Size = std::filesystem::file_size(keyboardV4Path);
     constexpr std::uint64_t V5ExtendedTrailerBytes =
         sizeof(std::uint64_t) + 7 * sizeof(std::uint8_t) +
         sizeof(std::uint16_t) + sizeof(std::uint64_t) +
         sizeof(std::uint32_t) + sizeof(std::uint32_t);
     assert(keyboardV5Size > V5ExtendedTrailerBytes);
-    std::filesystem::resize_file(keyboardPath,
+    std::filesystem::resize_file(keyboardV4Path,
         keyboardV5Size - V5ExtendedTrailerBytes);
     {
-        std::fstream file(keyboardPath, std::ios::in | std::ios::out | std::ios::binary);
+        std::fstream file(keyboardV4Path, std::ios::in | std::ios::out | std::ios::binary);
         assert(file);
         const char v4Magic[8] = {'N','E','X','A','S','T','0','4'};
         file.seekp(0);
@@ -66,7 +67,7 @@ int main() {
         assert(file);
     }
     nexa::VM restoredV4Output;
-    restoredV4Output.loadState(keyboardPath.string());
+    restoredV4Output.loadState(keyboardV4Path.string());
     assert(restoredV4Output.halted());
     assert(restoredV4Output.deviceOutput() == "K");
 
@@ -142,6 +143,7 @@ int main() {
 
     std::remove(graphicsPath.string().c_str());
     std::remove(inputPath.string().c_str());
+    std::remove(keyboardV4Path.string().c_str());
     std::remove(interruptPath.string().c_str());
     std::remove(debugPath.string().c_str());
     return 0;
