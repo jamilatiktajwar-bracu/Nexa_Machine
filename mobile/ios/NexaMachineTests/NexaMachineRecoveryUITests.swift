@@ -5,9 +5,9 @@ final class NexaMachineRecoveryUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["Nexa Machine"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.navigationBars["Nexa Machine"].waitForExistence(timeout: 30))
         XCTAssertTrue(
-            app.staticTexts["Ready · recovery checked"].waitForExistence(timeout: 30),
+            app.staticTexts["nexa-app-status"].waitForExistence(timeout: 30) && app.staticTexts["nexa-app-status"].label == "Ready · recovery checked",
             "The VM session should initialize before the app is backgrounded."
         )
 
@@ -18,9 +18,9 @@ final class NexaMachineRecoveryUITests: XCTestCase {
 
         let relaunched = XCUIApplication()
         relaunched.launch()
-        XCTAssertTrue(relaunched.staticTexts["Nexa Machine"].waitForExistence(timeout: 30))
+        XCTAssertTrue(relaunched.navigationBars["Nexa Machine"].waitForExistence(timeout: 30))
         XCTAssertTrue(
-            relaunched.staticTexts["Workspace restored"].waitForExistence(timeout: 30),
+            relaunched.staticTexts["nexa-app-status"].waitForExistence(timeout: 30) && relaunched.staticTexts["nexa-app-status"].label == "Workspace restored",
             "A clean process relaunch should restore the bundle saved on background."
         )
     }
