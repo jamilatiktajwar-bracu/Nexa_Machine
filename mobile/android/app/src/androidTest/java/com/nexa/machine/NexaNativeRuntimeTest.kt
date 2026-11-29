@@ -86,6 +86,4 @@ class NexaNativeRuntimeTest {
             NexaNative.destroyContext(context)
         }
     }
-
-
 }
