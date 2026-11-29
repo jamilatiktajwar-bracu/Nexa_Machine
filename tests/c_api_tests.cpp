@@ -10,9 +10,9 @@ int main(){auto*c=nexa_context_create();assert(c);uint64_t id=0;assert(nexa_sess
 /* Inject failures at both restore commit boundaries and verify live state rollback. */
 sector.fill(0x44);assert(nexa_disk_write_sector(c,guestId,1,sector.data())==0);assert(nexa_disk_flush(c,guestId)==0);
 uint8_t rollbackMemory=0;assert(nexa_memory_read(c,guestId,0,&rollbackMemory)==0);
-nexa_snapshot_test_set_failpoint(1);assert(nexa_snapshot_restore_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())<0);assert(nexa_snapshot_recovery_report_get(c,&restoreReport)==0&&restoreReport.attempted==1&&restoreReport.success==0&&std::strcmp(restoreReport.phase,"RESTORE_FAILED")==0&&std::strlen(restoreReport.reason)>0);
+nexa_snapshot_test_set_failpoint(1);assert(nexa_snapshot_restore_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())<0);assert(nexa_snapshot_recovery_report_get(c,&restoreReport)==0&&restoreReport.attempted==1&&restoreReport.success==0&&std::strcmp(restoreReport.phase,"RESTORE_FAILED")==0&&std::strlen(restoreReport.reason)>0&&std::strlen(restoreReport.recommended_action)>0&&std::strcmp(restoreReport.affected_path,vmSnapshot.c_str())==0);
 sector.fill(0);assert(nexa_disk_read_sector(c,guestId,1,sector.data())==0&&sector[0]==0x44);uint8_t afterRollback=0;assert(nexa_memory_read(c,guestId,0,&afterRollback)==0&&afterRollback==rollbackMemory);
-nexa_snapshot_test_set_failpoint(2);assert(nexa_snapshot_restore_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())<0);assert(nexa_snapshot_recovery_report_get(c,&restoreReport)==0&&restoreReport.attempted==1&&restoreReport.success==0&&std::strcmp(restoreReport.phase,"RESTORE_FAILED")==0&&std::strlen(restoreReport.reason)>0);
+nexa_snapshot_test_set_failpoint(2);assert(nexa_snapshot_restore_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())<0);assert(nexa_snapshot_recovery_report_get(c,&restoreReport)==0&&restoreReport.attempted==1&&restoreReport.success==0&&std::strcmp(restoreReport.phase,"RESTORE_FAILED")==0&&std::strlen(restoreReport.reason)>0&&std::strlen(restoreReport.recommended_action)>0&&std::strcmp(restoreReport.affected_path,vmSnapshot.c_str())==0);
 sector.fill(0);
 const int secondRollbackRead = nexa_disk_read_sector(c,guestId,1,sector.data());
 if (secondRollbackRead != 0 || sector[0] != 0x44) {
