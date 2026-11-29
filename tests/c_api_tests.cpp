@@ -16,9 +16,15 @@ nexa_snapshot_test_set_failpoint(2);assert(nexa_snapshot_restore_bundle(c,guestI
 sector.fill(0);
 const int secondRollbackRead = nexa_disk_read_sector(c,guestId,1,sector.data());
 if (secondRollbackRead != 0 || sector[0] != 0x44) {
+    std::ifstream rollbackDisk(guestDiskPath, std::ios::binary);
+    rollbackDisk.seekg(512);
+    unsigned char diskByte = 0;
+    rollbackDisk.read(reinterpret_cast<char*>(&diskByte), 1);
     std::cerr << "second rollback disk mismatch: status=" << secondRollbackRead
-              << " byte=" << static_cast<unsigned>(sector[0])
-              << " error=" << nexa_last_error(c) << '\n';
+              << " cached_byte=" << static_cast<unsigned>(sector[0])
+              << " file_byte=" << static_cast<unsigned>(diskByte)
+              << " file_read=" << static_cast<bool>(rollbackDisk)
+              << " error=" << nexa_last_error(c) << '\\n';
     return 20;
 }
 assert(nexa_memory_read(c,guestId,0,&afterRollback)==0&&afterRollback==rollbackMemory);

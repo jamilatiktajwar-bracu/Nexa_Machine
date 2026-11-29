@@ -77,15 +77,19 @@ int main(){
 
  nexa::VirtualMemoryManager diskSwap(512);
  diskSwap.setSwapFile("nexa_swap_test.bin");
+ MEMORY_TEST_TRACE("disk-backed swap file initialized");
  diskSwap.createAddressSpace(9);
  diskSwap.mapPage(9,0); diskSwap.mapPage(9,1);
  diskSwap.write(9,0,0xC3); diskSwap.write(9,256,0xD4);
  (void)diskSwap.read(9,0);
  diskSwap.mapPage(9,2);
+ MEMORY_TEST_TRACE("disk-backed first page-out passed");
  CHECK(diskSwap.swappedPages()==1);
  CHECK(diskSwap.read(9,256)==0xD4);
+ MEMORY_TEST_TRACE("disk-backed page-in passed");
  CHECK(diskSwap.swapIns()==1&&diskSwap.swapOuts()>=2);
  diskSwap.destroyAddressSpace(9);
+ MEMORY_TEST_TRACE("disk-backed address-space cleanup passed");
  CHECK(diskSwap.freeFrames()==diskSwap.totalFrames());
  std::remove("nexa_swap_test.bin");
  MEMORY_TEST_TRACE("disk-backed swap passed");

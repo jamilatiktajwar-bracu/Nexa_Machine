@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <fstream>
+#include <filesystem>
 #include <string>
 #include <limits>
 namespace nexa {
@@ -75,13 +76,18 @@ std::uint16_t VirtualMemoryManager::allocateFrame() {
                                  physical_.begin()+static_cast<std::ptrdiff_t>(start+PageSize));
         victim->diskBacked=false;
     } else {
+        // Determine the append offset from the durable file length rather than
+        // tellp() on an append-mode stream. Some Windows CRT implementations
+        // report an unusable initial put position for ios::app streams.
+        std::error_code sizeError;
+        const auto existingSize=std::filesystem::file_size(swapFilePath_,sizeError);
+        if(sizeError) throw std::runtime_error("Cannot inspect swap file size: "+sizeError.message());
         std::ofstream out(swapFilePath_,std::ios::binary|std::ios::app);
         if(!out) throw std::runtime_error("Cannot open swap file for page-out");
-        const auto offset=out.tellp();
-        if(offset<0) throw std::runtime_error("Cannot seek swap file");
         out.write(reinterpret_cast<const char*>(physical_.data()+start),static_cast<std::streamsize>(PageSize));
+        out.flush();
         if(!out) throw std::runtime_error("Swap page-out failed");
-        victim->swapOffset=static_cast<std::uint64_t>(offset);
+        victim->swapOffset=static_cast<std::uint64_t>(existingSize);
         victim->diskBacked=true;
         victim->swapImage.clear();
     }

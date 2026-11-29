@@ -14,7 +14,7 @@ static std::string read(const std::filesystem::path& p) {
     std::ifstream in(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
-int main(int argc, char** argv) {
+int runJournalTests(int argc, char** argv) {
     namespace fs = std::filesystem;
     const auto root = fs::temp_directory_path() / "nexa-snapshot-journal-test";
     const auto target = root / "disk.img";
@@ -239,4 +239,12 @@ const int expectedGroupStatus = 85;
     fs::remove_all(root);
     std::cout << "Snapshot journal subprocess recovery tests passed\n";
     return 0;
+}
+
+int main(int argc, char** argv) {
+    try { return runJournalTests(argc, argv); }
+    catch (const std::exception& error) {
+        std::cerr << "Snapshot journal test threw: " << error.what() << '\\n';
+        return 1;
+    }
 }

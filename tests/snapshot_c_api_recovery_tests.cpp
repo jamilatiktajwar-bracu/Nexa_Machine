@@ -38,23 +38,23 @@ int main(int argc, char** argv) {
     const auto snapshotDir = root / "bundle";
     const auto journal = fs::path(disk.string() + ".nexa-journal");
 
-    if (argc == 7 && std::string(argv[1]) == "--restore-crash-child") {
+    if (argc == 3 && std::string(argv[1]) == "--restore-crash-child") {
         NexaContext* context = nexa_context_create();
         if (!context) return 10;
         uint64_t session = 0;
-        if (!createSession(context, session) || !attachDisk(context, session, fs::path(argv[5]))) {
+        if (!createSession(context, session) || !attachDisk(context, session, disk)) {
             std::cerr << "child setup failed: " << nexa_last_error(context) << '\n';
             nexa_context_destroy(context);
             return 11;
         }
-        if (nexa_snapshot_load(context, session, argv[6]) != 0) {
+        if (nexa_snapshot_load(context, session, preCrashVm.string().c_str()) != 0) {
             std::cerr << "child could not load pre-crash VM image: "
                       << nexa_last_error(context) << '\n';
             nexa_context_destroy(context);
             return 13;
         }
         nexa_snapshot_test_set_failpoint(std::stoi(argv[2]));
-        const int result = nexa_snapshot_restore_bundle(context, session, argv[3], argv[4]);
+        const int result = nexa_snapshot_restore_bundle(context, session, vmState.string().c_str(), snapshotDir.string().c_str());
         std::cerr << "restore returned instead of crashing, result=" << result
                   << " error=" << nexa_last_error(context) << '\n';
         nexa_context_destroy(context);
@@ -102,9 +102,7 @@ int main(int argc, char** argv) {
 
     for (const int failpoint : {3, 4}) {
         const int childStatus = nexa_test::runChildProcess(
-            argv[0], {"--restore-crash-child", std::to_string(failpoint),
-                      vmState.string(), snapshotDir.string(),
-                      disk.string(), preCrashVm.string()});
+            argv[0], {"--restore-crash-child", std::to_string(failpoint)});
         const int expectedStatus = failpoint == 3 ? 83 : 84;
         if (childStatus != expectedStatus || !fs::exists(journal)) {
             std::cerr << "restore child missed crash failpoint " << failpoint
