@@ -111,7 +111,8 @@ inline void publishFileAtomically(const std::filesystem::path& temp,
 }
 inline void writeJournal(const std::filesystem::path& journal, JournalPhase phase,
                          const std::vector<JournalEntry>& entries) {
-    const auto temp = std::filesystem::path(journal.string() + ".tmp");
+    auto temp = journal;
+    temp += ".tmp";
     {
         std::ofstream out(temp, std::ios::trunc);
         if (!out) throw std::runtime_error("Cannot create snapshot transaction journal");
@@ -175,7 +176,8 @@ inline void recoverCoordinator(const std::filesystem::path& journal) {
         // cleanup rather than requiring backups already removed by this pass.
         writeJournal(journal, JournalPhase::Committed, entries);
     }
-    const auto linksFile = std::filesystem::path(journal.string() + ".links");
+    auto linksFile = journal;
+    linksFile += ".links";
     if (std::filesystem::exists(linksFile)) {
         std::ifstream links(linksFile);
         std::string sidecar;
@@ -196,7 +198,8 @@ inline void recoverCoordinator(const std::filesystem::path& journal) {
 }
 inline void writeJournalLink(const std::filesystem::path& sidecar,
                              const std::filesystem::path& coordinator) {
-    const auto temp = std::filesystem::path(sidecar.string() + ".tmp");
+    auto temp = sidecar;
+    temp += ".tmp";
     {
         std::ofstream out(temp, std::ios::trunc);
         if (!out) throw std::runtime_error("Cannot create snapshot journal link");
@@ -249,7 +252,8 @@ inline std::vector<JournalEntry> prepareGroup(
         entries.push_back({target, backup, std::filesystem::file_size(backup), checksum(backup)});
         sidecars.push_back(sidecar);
     }
-    const auto linksFile = std::filesystem::path(coordinator.string() + ".links");
+    auto linksFile = coordinator;
+    linksFile += ".links";
     {
         std::ofstream links(linksFile, std::ios::trunc);
         if (!links) throw std::runtime_error("Cannot create coordinated journal link list");
