@@ -3,6 +3,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_signed_mobile:
+        description: 'Build signed Android APK/AAB and iOS archive (requires release signing secrets)'
+        required: false
+        type: boolean
+        default: false
 concurrency:
   group: nexa-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -310,3 +316,137 @@ jobs:
             mobile/ios/SHA256SUMS
             mobile/ios/NexaMachineUITests.xcresult
           if-no-files-found: warn
+  android-signed-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile
+    timeout-minutes: 75
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK, NDK and Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          test -n "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses
+          license_status=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$license_status" -eq 0
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          echo /tmp/gradle-8.9/bin >> "$GITHUB_PATH"
+      - name: Build and verify signed APK/AAB
+        shell: bash
+        env:
+          NEXA_ANDROID_KEYSTORE_BASE64: ${{ secrets.NEXA_ANDROID_KEYSTORE_BASE64 }}
+          NEXA_ANDROID_STORE_PASSWORD: ${{ secrets.NEXA_ANDROID_STORE_PASSWORD }}
+          NEXA_ANDROID_KEY_ALIAS: ${{ secrets.NEXA_ANDROID_KEY_ALIAS }}
+          NEXA_ANDROID_KEY_PASSWORD: ${{ secrets.NEXA_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${NEXA_ANDROID_KEYSTORE_BASE64:?Missing NEXA_ANDROID_KEYSTORE_BASE64 secret}"
+          : "${NEXA_ANDROID_STORE_PASSWORD:?Missing NEXA_ANDROID_STORE_PASSWORD secret}"
+          : "${NEXA_ANDROID_KEY_ALIAS:?Missing NEXA_ANDROID_KEY_ALIAS secret}"
+          : "${NEXA_ANDROID_KEY_PASSWORD:?Missing NEXA_ANDROID_KEY_PASSWORD secret}"
+          KEYSTORE_PATH="$RUNNER_TEMP/nexa-release-keystore.jks"
+          printf '%s' "$NEXA_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          export NEXA_ANDROID_KEYSTORE_PATH="$KEYSTORE_PATH"
+          gradle -p mobile/android bundleRelease assembleRelease
+          APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
+          AAB="mobile/android/app/build/outputs/bundle/release/app-release.aab"
+          test -s "$APK" && test -s "$AAB"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools/35.0.0" -type f -name apksigner -print -quit)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/android-apk-signature.txt"
+          jarsigner -verify -verbose -certs "$AAB"
+          mkdir -p release/android
+          cp "$APK" "$AAB" release/android/
+          (cd release/android && sha256sum app-release.apk app-release.aab > SHA256SUMS && sha256sum --check SHA256SUMS)
+          grep -q 'Signer' "$RUNNER_TEMP/android-apk-signature.txt"
+      - name: Upload signed Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-android-signed-apk-aab
+          path: release/android/*
+          if-no-files-found: error
+
+  ios-signed-archive:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile
+    timeout-minutes: 75
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Import Apple distribution certificate and provisioning profile
+        shell: bash
+        env:
+          NEXA_IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_BASE64 }}
+          NEXA_IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_PASSWORD }}
+          NEXA_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.NEXA_IOS_PROVISIONING_PROFILE_BASE64 }}
+          NEXA_IOS_TEAM_ID: ${{ secrets.NEXA_IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${NEXA_IOS_DISTRIBUTION_P12_BASE64:?Missing NEXA_IOS_DISTRIBUTION_P12_BASE64 secret}"
+          : "${NEXA_IOS_DISTRIBUTION_P12_PASSWORD:?Missing NEXA_IOS_DISTRIBUTION_P12_PASSWORD secret}"
+          : "${NEXA_IOS_PROVISIONING_PROFILE_BASE64:?Missing NEXA_IOS_PROVISIONING_PROFILE_BASE64 secret}"
+          : "${NEXA_IOS_TEAM_ID:?Missing NEXA_IOS_TEAM_ID secret}"
+          KEYCHAIN_PATH="$RUNNER_TEMP/nexa-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          printf '%s' "$NEXA_IOS_DISTRIBUTION_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/nexa-distribution.p12"
+          security import "$RUNNER_TEMP/nexa-distribution.p12" -k "$KEYCHAIN_PATH" -P "$NEXA_IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          printf '%s' "$NEXA_IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/nexa.mobileprovision"
+          security cms -D -i "$RUNNER_TEMP/nexa.mobileprovision" > "$RUNNER_TEMP/nexa-profile.plist"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/nexa-profile.plist")"
+          PROFILE_APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/nexa-profile.plist")"
+          case "$PROFILE_APP_ID" in "$NEXA_IOS_TEAM_ID.org.nexa.machine"|"$NEXA_IOS_TEAM_ID.*") ;; *) echo "Provisioning profile does not cover org.nexa.machine: $PROFILE_APP_ID" >&2; exit 1 ;; esac
+          cp "$RUNNER_TEMP/nexa.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          echo "NEXA_IOS_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "NEXA_IOS_KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
+          echo "NEXA_IOS_PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
+      - name: Archive and verify signed iOS app
+        shell: bash
+        env:
+          NEXA_IOS_TEAM_ID: ${{ secrets.NEXA_IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          cd mobile/ios
+          xcodegen generate
+          ARCHIVE_PATH="$RUNNER_TEMP/NexaMachine.xcarchive"
+          xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -destination 'generic/platform=iOS' -archivePath "$ARCHIVE_PATH" archive CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$NEXA_IOS_TEAM_ID" CODE_SIGN_IDENTITY='Apple Distribution' PROVISIONING_PROFILE_SPECIFIER="$NEXA_IOS_PROFILE_UUID"
+          APP_PATH="$ARCHIVE_PATH/Products/Applications/NexaMachine.app"
+          test -d "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -dv --verbose=4 "$APP_PATH" 2> "$RUNNER_TEMP/ios-signature.txt"
+          grep -F "TeamIdentifier=$NEXA_IOS_TEAM_ID" "$RUNNER_TEMP/ios-signature.txt"
+          mkdir -p "$GITHUB_WORKSPACE/release/ios"
+          ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE_PATH" "$GITHUB_WORKSPACE/release/ios/NexaMachine.xcarchive.zip"
+          cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
+          (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
+      - name: Upload signed iOS archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-ios-signed-xcarchive
+          path: release/ios/*
+          if-no-files-found: error
+      - name: Remove temporary signing keychain
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${NEXA_IOS_KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$NEXA_IOS_KEYCHAIN_PATH" || true
+          fi
+
