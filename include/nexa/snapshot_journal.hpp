@@ -27,8 +27,9 @@ struct JournalEntry {
 };
 enum class JournalPhase { Prepared, Committed };
 
-// Build sibling temporary/sidecar paths from the parent directory and filename.
-// This avoids treating a destination filename as a directory on Windows.
+// Construct temporary files as siblings of the destination. Building the name
+// separately from the parent path avoids accidentally treating a filename as
+// a directory on Windows.
 inline std::filesystem::path siblingPathWithSuffix(
     const std::filesystem::path& destination, const std::string& suffix) {
     auto filename = destination.filename();
@@ -294,7 +295,7 @@ inline void commitGroup(const std::filesystem::path& coordinator) {
         std::filesystem::remove(e.backup);
         syncDirectory(e.backup.parent_path());
     }
-    const auto linksFile = std::filesystem::path(coordinator.string() + ".links");
+    const auto linksFile = siblingPathWithSuffix(coordinator, ".links");
     if (std::filesystem::exists(linksFile)) {
         std::ifstream links(linksFile);
         std::string sidecar;

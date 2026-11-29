@@ -155,7 +155,7 @@ int runJournalTests(int argc, char** argv) {
     nexa::snapshot::JournalPhase replacementPhase{};
     (void)nexa::snapshot::readJournal(replacementJournal, replacementPhase);
     if (replacementPhase != nexa::snapshot::JournalPhase::Committed ||
-        fs::exists(nexa::snapshot::siblingPathWithSuffix(replacementJournal, ".tmp"))) {
+        fs::exists(fs::path(replacementJournal.string() + ".tmp"))) {
         std::cerr << "atomic journal replacement did not publish COMMITTED phase\\n";
         return 1;
     }
