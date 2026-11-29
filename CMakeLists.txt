@@ -91,6 +91,13 @@ if(NEXA_BUILD_HOST_TOOLS)
     endif()
    endif()
   endforeach()
+  # Subprocess crash-recovery tests intentionally launch child processes.
+  # Bound their runtime so a regression cannot stall the whole platform matrix.
+  set_tests_properties(
+   nexa_snapshot_journal_tests
+   nexa_snapshot_c_api_recovery_tests
+   PROPERTIES TIMEOUT 180
+  )
  endif()
 endif()
 
