@@ -148,12 +148,14 @@ void pruneSnapshotGenerations(const std::filesystem::path& directory,
         std::error_code rootError;
         if (!std::filesystem::exists(root, rootError) || rootError) return;
 
-        // Resolve symlink aliases (notably macOS /var -> /private/var) so
-        // committed generation paths compare equal to iterator entry paths.
-        const auto active = std::filesystem::weakly_canonical(activeGeneration);
-        const auto previous = previousCommittedGeneration.empty()
+        // Generation directories are direct children of this root and carry
+        // unique IDs. Compare IDs rather than full paths: Windows may expose
+        // the same directory via a long path and an 8.3 alias, while macOS
+        // may resolve /var through /private/var.
+        const auto activeId = activeGeneration.filename();
+        const auto previousId = previousCommittedGeneration.empty()
             ? std::filesystem::path{}
-            : std::filesystem::weakly_canonical(previousCommittedGeneration);
+            : previousCommittedGeneration.filename();
 
         std::vector<std::filesystem::path> obsoleteGenerations;
         {
@@ -166,17 +168,10 @@ void pruneSnapshotGenerations(const std::filesystem::path& directory,
                 if (statusError || !std::filesystem::is_directory(status))
                     continue;
 
-                if (!entry.path().filename().string().starts_with("gen-"))
+                const auto name = entry.path().filename();
+                if (!name.string().starts_with("gen-"))
                     continue;
-
-                std::error_code canonicalError;
-                const auto canonicalCandidate =
-                    std::filesystem::weakly_canonical(entry.path(), canonicalError);
-                if (canonicalError)
-                    continue;
-
-                if (canonicalCandidate == active ||
-                    (!previous.empty() && canonicalCandidate == previous))
+                if (name == activeId || (!previousId.empty() && name == previousId))
                     continue;
                 obsoleteGenerations.push_back(entry.path());
             }

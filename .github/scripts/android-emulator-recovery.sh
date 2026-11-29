@@ -72,48 +72,77 @@ PY
   fi
   return 1
 }
-launch_and_capture_ui() {
-  # am start -W has a short framework timeout on a cold emulator. It can
-  # report "Status: timeout" even though the Activity is still starting.
-  # Launch asynchronously and let the UI probe below verify visibility.
-  adb shell am start -n com.nexa.machine/.MainActivity >/tmp/nexa-am-start.txt 2>&1 || true
-  for attempt in $(seq 1 180); do
-    adb shell rm -f /sdcard/nexa-window.xml
-    adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
-    adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
-    if grep -Fq 'Nexa Machine' /tmp/nexa-window.xml; then
+dump_nexa_ui() {
+  adb shell rm -f /sdcard/nexa-window.xml
+  adb shell uiautomator dump --compressed /sdcard/nexa-window.xml >/dev/null 2>&1 || true
+  adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
+}
+wait_for_activity_focus() {
+  for attempt in $(seq 1 90); do
+    if adb shell dumpsys window 2>/dev/null | grep -Fq 'com.nexa.machine/.MainActivity'; then
       return 0
     fi
-    if dismiss_system_ui_anr; then
-      continue
-    fi
-    sleep 1
+    sleep 2
   done
-  echo 'Nexa launcher UI did not become visible' >&2
+  echo 'Nexa Activity did not take window focus' >&2
+  adb shell dumpsys activity activities >&2 || true
+  return 1
+}
+launch_and_capture_ui() {
+  # Launch asynchronously. A first Compose cold start can take about a minute
+  # on a loaded emulator; wait for focus before asking UIAutomator for a dump.
+  adb shell am start -n com.nexa.machine/.MainActivity >/tmp/nexa-am-start.txt 2>&1 || true
+  wait_for_activity_focus
+  dump_nexa_ui
+  if grep -Fq 'Nexa Machine' /tmp/nexa-window.xml; then
+    return 0
+  fi
+  echo 'Nexa launcher UI did not become visible after Activity focus' >&2
   cat /tmp/nexa-window.xml >&2 || true
   cat /tmp/nexa-am-start.txt >&2 || true
   return 1
 }
 wait_for_status() {
   local expected="$1"
-  for attempt in $(seq 1 90); do
-    adb shell rm -f /sdcard/nexa-window.xml
-    adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
-    adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
-    if grep -Fq "$expected" /tmp/nexa-window.xml; then
-      return 0
+  for attempt in $(seq 1 120); do
+    if [ "$((attempt % 3))" -eq 1 ]; then
+      dump_nexa_ui
+      if grep -Fq "$expected" /tmp/nexa-window.xml; then
+        return 0
+      fi
     fi
-    if dismiss_system_ui_anr; then
-      continue
+    if [ "$((attempt % 15))" -eq 0 ]; then
+      if dismiss_system_ui_anr; then
+        continue
+      fi
     fi
-    sleep 1
+    sleep 2
   done
   echo "Expected app status not found: $expected" >&2
   cat /tmp/nexa-window.xml >&2 || true
   adb logcat -d -t 400 | tail -n 160 >&2
   return 1
 }
+wait_for_snapshot_manifest() {
+  local manifest="files/nexa/snapshot/disks/manifest.txt"
+  for attempt in $(seq 1 90); do
+    if adb shell run-as com.nexa.machine test -s "$manifest" >/dev/null 2>&1; then
+      local header
+      header="$(adb shell run-as com.nexa.machine head -n 1 "$manifest" 2>/dev/null | tr -d '\r' || true)"
+      if [ "$header" = "NEXA_BUNDLE 2" ]; then
+        echo "Durable Android VM+disk snapshot manifest verified after $((attempt * 2)) seconds."
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  echo 'Background VM+disk snapshot manifest was not published' >&2
+  adb shell run-as com.nexa.machine ls -lR files/nexa/snapshot >&2 || true
+  adb logcat -d -v threadtime | grep -E 'NexaMachine|AndroidRuntime|FATAL EXCEPTION' | tail -n 100 >&2 || true
+  return 1
+}
 for cycle in 1 2; do
+  echo "Android cold/recovery launch cycle $cycle starting."
   adb shell am force-stop com.nexa.machine || true
   launch_and_capture_ui
   if [ "$cycle" -eq 1 ]; then
@@ -126,8 +155,7 @@ for cycle in 1 2; do
     wait_for_status 'Workspace restored'
   fi
   adb shell input keyevent KEYCODE_HOME
-  sleep 3
-  adb shell run-as com.nexa.machine test -s files/nexa/snapshot/disks/manifest.txt
+  wait_for_snapshot_manifest
   adb shell am force-stop com.nexa.machine
 done
 launch_and_capture_ui
