@@ -23,11 +23,25 @@ class NexaLaunchInstrumentedTest {
 
         val device = UiDevice.getInstance(instrumentation)
         device.executeShellCommand("am force-stop ${context.packageName}")
-        device.executeShellCommand("am start -n ${context.packageName}/.MainActivity")
-        assertTrue(
-            "Nexa launcher title should become visible",
-            device.wait(Until.hasObject(By.text("Nexa Machine")), 45_000)
+        val component = launchIntent!!.component?.flattenToShortString()
+        assertNotNull("Nexa launch component must be available", component)
+        val launchOutput = device.executeShellCommand("am start -W -n $component")
+        device.waitForIdle(10_000)
+        val launcherVisible = device.wait(
+            Until.hasObject(By.text("Nexa Machine")), 45_000
         )
+        if (!launcherVisible) {
+            val hierarchy = File(context.cacheDir, "nexa-window-hierarchy.xml")
+            runCatching { device.dumpWindowHierarchy(hierarchy) }
+            val windowDump = runCatching { hierarchy.readText() }.getOrDefault("unavailable")
+            val recentLogcat = runCatching {
+                device.executeShellCommand("logcat -d -t 250")
+            }.getOrDefault("unavailable")
+            throw AssertionError(
+                "Nexa launcher title did not become visible. Launch output: $launchOutput. " +
+                    "Window hierarchy: $windowDump. Recent logcat: $recentLogcat"
+            )
+        }
 
         // MainActivity's ON_STOP observer writes a coordinated VM+disk bundle.
         device.pressHome()
