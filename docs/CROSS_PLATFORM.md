@@ -1,7 +1,7 @@
 # Nexa Cross-Platform Plan
 
 ## Product goal
-Nexa is intended to be usable on **Windows, macOS, Linux, and iOS**, with the same VM/kernel behavior and a platform-appropriate interface. Users should choose their host without changing guest images or learning a different Nexa workflow.
+Nexa is intended to be usable on **Windows, macOS, Linux, iOS/iPadOS, and Android**, with the same VM/kernel behavior and a platform-appropriate interface. Users should choose their host without changing guest images or learning a different Nexa workflow.
 
 ## Architecture rules
 - **Portable core:** VM, assembler, executable format, virtual memory, kernel, scheduler, VFS, and guest ABI stay in standard C++20 wherever possible.
@@ -18,9 +18,10 @@ Nexa is intended to be usable on **Windows, macOS, Linux, and iOS**, with the sa
 | Windows 10/11 x64 | CLI + Qt desktop, native file dialogs, keyboard/mouse | CMake/MSVC; installer or MSIX later |
 | macOS (Apple Silicon + Intel where practical) | CLI + Qt desktop, native windowing | CMake/Apple Clang; signed/notarized DMG later |
 | Linux x86_64 (and ARM64) | CLI + Qt desktop, distro-friendly | CMake/GCC/Clang; AppImage/Flatpak/deb later |
-| iOS/iPadOS | Touch-first profile/image manager and constrained interactive simulator | Xcode + Qt for iOS or native Swift shell over defined C++ core; sandbox and resource constraints respected |
+| iOS/iPadOS | SwiftUI VM editor and constrained simulator with sandbox disk import, attach/detach, and VM-plus-disk snapshots | Xcode + native SwiftUI shell over the C++ core through the C ABI; signing and store delivery remain separate |
+| Android | Jetpack Compose VM editor and constrained simulator with Storage Access Framework disk import, attach/detach, and VM-plus-disk snapshots | Gradle + Android NDK/JNI over the C++ core; signed APK/AAB delivery remains separate |
 
-iOS is not a desktop port: background execution, storage, memory, JIT restrictions, and App Store rules require a mobile-specific frontend/runtime. Initial mobile scope is profiles, importing/exporting images, and supported simulator workloads; arbitrary native executable loading and unrestricted host access are out of scope.
+Mobile apps are platform-specific clients, not desktop ports. iOS background execution, storage, memory, JIT restrictions, and App Store rules require a constrained SwiftUI runtime; Android uses the Storage Access Framework and app-private storage. Current prototypes provide bounded VM editing/execution, guest console/input, sandbox disk import/attach/detach, and VM-plus-disk snapshots. Arbitrary native executable loading and unrestricted host access are out of scope.
 
 ## User-controlled settings
 - Layout: host-native, compact, or touch.
@@ -37,7 +38,7 @@ iOS is not a desktop port: background execution, storage, memory, JIT restrictio
 2. Desktop UI polish: VM controls, terminal, display/canvas, settings, shortcuts, native file dialogs.
 3. Portable data: versioned profiles, safe image import/export, stable paths, migration and save-state checks.
 4. Mobile-core audit: isolate dependencies; remove desktop-only APIs from VM/kernel.
-5. iOS frontend: touch controls, profiles, import/export, foreground execution limits, suspend/resume recovery.
+5. Complete Android/iOS UX polish, profile catalogues, import/export flows, and suspend/resume recovery validation.
 6. Distribution: signed builds, release artifacts, checksums and platform installation instructions.
 
 ## Current reality
