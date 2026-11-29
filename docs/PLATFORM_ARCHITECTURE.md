@@ -21,7 +21,7 @@ Disk import validates file size against configured capacity before writing. Expo
 ## Remaining roadmap
 1. Obtain green CI evidence for the full desktop/mobile matrix and fix platform-specific failures.
 2. Expand desktop GUI interaction and installation tests beyond process-liveness smoke checks.
-3. Complete signed Android APK/AAB and signed iOS archive workflows with controlled secrets and provisioning.
+3. Configure the repository secrets and execute the optional manual signed Android APK/AAB and signed iOS `.xcarchive` jobs; verify the uploaded signatures and checksums.
 4. Add signed/notarized desktop distribution where supported, plus reproducible release metadata and SBOM/license inventory.
 5. Validate persistence and storage recovery on physical devices and representative filesystems.
 
