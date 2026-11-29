@@ -1,6 +1,9 @@
 name: C++ build and tests
 on:
+  # PR branches are validated by pull_request; only main needs a push run.
+  # This avoids running the full matrix twice for the same feature-branch commit.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -217,6 +220,16 @@ jobs:
           heap-size: 512
           disable-animations: true
           script: bash .github/scripts/android-emulator-recovery.sh
+      - name: Upload Android emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-android-emulator-diagnostics
+          path: |
+            mobile/android/app/build/nexa-ci-diagnostics/**
+            mobile/android/app/build/reports/androidTests/connected/**
+            mobile/android/app/build/outputs/androidTest-results/connected/**
+          if-no-files-found: warn
 
   ios-simulator:
     timeout-minutes: 60
