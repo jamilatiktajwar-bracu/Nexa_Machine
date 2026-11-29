@@ -17,13 +17,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Qt6 (Linux)
         if: runner.os == 'Linux'
-        run: sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | xargs -r sudo rm -f; sudo apt-get update; sudo apt-get install -y qt6-base-dev xvfb
+        run: sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | xargs -r sudo rm -f; sudo apt-get update; sudo apt-get install -y qt6-base-dev xvfb libssl-dev
       - name: Install Qt6 (macOS)
         if: runner.os == 'macOS'
-        run: brew install qt
+        run: brew install qt openssl
       - name: Install Qt6 (Windows)
         if: runner.os == 'Windows'
-        run: vcpkg install qtbase:x64-windows
+        run: vcpkg install qtbase:x64-windows openssl:x64-windows
       - name: Configure Linux
         if: runner.os == 'Linux'
         run: cmake -S . -B build -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=ON -DNEXA_REQUIRE_GUI=ON
