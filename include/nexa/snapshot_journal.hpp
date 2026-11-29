@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <thread>
+#include <chrono>
 #include <vector>
 #ifdef _WIN32
 #include <io.h>
@@ -63,6 +65,39 @@ inline void syncDirectory(const std::filesystem::path& directory) {
     (void)directory; // MoveFileExW(..., MOVEFILE_WRITE_THROUGH) flushes publication.
 #endif
 }
+inline void publishFileAtomically(const std::filesystem::path& temp,
+                                 const std::filesystem::path& destination) {
+#ifdef _WIN32
+    DWORD lastError = ERROR_SUCCESS;
+    // Hosted Windows runners and endpoint filters can briefly hold journal
+    // files. Prefer the native replace primitive when the destination exists,
+    // then fall back to an atomic move for first publication or a race.
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        const DWORD attributes = GetFileAttributesW(destination.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES) {
+            if (ReplaceFileW(destination.c_str(), temp.c_str(), nullptr, 0, nullptr, nullptr))
+                return;
+            lastError = GetLastError();
+        }
+        if (MoveFileExW(temp.c_str(), destination.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return;
+        lastError = GetLastError();
+        if (attempt + 1 < 40)
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    throw std::runtime_error("Cannot atomically publish snapshot file: " +
+                             destination.string() + " (Win32 error " +
+                             std::to_string(lastError) + ")");
+#else
+    std::error_code ec;
+    std::filesystem::rename(temp, destination, ec);
+    if (ec)
+        throw std::runtime_error("Cannot atomically publish snapshot file: " +
+                                 destination.string() + ": " + ec.message());
+    syncDirectory(destination.parent_path());
+#endif
+}
 inline void writeJournal(const std::filesystem::path& journal, JournalPhase phase,
                          const std::vector<JournalEntry>& entries) {
     const auto temp = std::filesystem::path(journal.string() + ".tmp");
@@ -79,15 +114,7 @@ inline void writeJournal(const std::filesystem::path& journal, JournalPhase phas
         if (!out) throw std::runtime_error("Failed writing snapshot transaction journal");
     }
     syncFile(temp);
-#ifdef _WIN32
-    if (!MoveFileExW(temp.c_str(), journal.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot atomically publish snapshot transaction journal");
-#else
-    std::error_code ec;
-    std::filesystem::rename(temp, journal, ec);
-    if (ec) throw std::runtime_error("Cannot publish snapshot transaction journal: " + ec.message());
-    syncDirectory(journal.parent_path());
-#endif
+    publishFileAtomically(temp, journal);
 }
 inline std::vector<JournalEntry> readJournal(const std::filesystem::path& journal,
                                              JournalPhase& phase) {
@@ -167,15 +194,7 @@ inline void writeJournalLink(const std::filesystem::path& sidecar,
         if (!out) throw std::runtime_error("Failed writing snapshot journal link");
     }
     syncFile(temp);
-#ifdef _WIN32
-    if (!MoveFileExW(temp.c_str(), sidecar.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot publish snapshot journal link");
-#else
-    std::error_code ec;
-    std::filesystem::rename(temp, sidecar, ec);
-    if (ec) throw std::runtime_error("Cannot publish snapshot journal link: " + ec.message());
-    syncDirectory(sidecar.parent_path());
-#endif
+    publishFileAtomically(temp, sidecar);
 }
 inline void recover(const std::filesystem::path& journal) {
     if (!std::filesystem::exists(journal)) return;

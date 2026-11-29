@@ -2,12 +2,23 @@
 set -euo pipefail
 
 adb wait-for-device
-for attempt in $(seq 1 60); do
-  BOOTED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
-  [ "$BOOTED" = "1" ] && break
+BOOTED=""
+for attempt in $(seq 1 120); do
+  DEVICE_STATE="$(adb get-state 2>/dev/null || true)"
+  if [ "$DEVICE_STATE" = "device" ]; then
+    BOOTED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+    [ "$BOOTED" = "1" ] && break
+  fi
+  if [ "$((attempt % 15))" -eq 0 ]; then
+    adb reconnect offline >/dev/null 2>&1 || true
+  fi
   sleep 2
 done
-[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]
+if [ "$BOOTED" != "1" ]; then
+  adb devices -l >&2
+  echo 'Android emulator did not become online and finish booting' >&2
+  exit 1
+fi
 
 gradle -p mobile/android connectedDebugAndroidTest
 

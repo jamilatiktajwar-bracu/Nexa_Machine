@@ -125,7 +125,40 @@ auto di=c->disks.find(id);if(di!=c->disks.end())for(const auto&[device,disk]:di-
 #ifdef NEXA_ENABLE_TEST_HOOKS
 if(snapshotRestoreFailpoint==2)throw std::runtime_error("Injected snapshot restore failure after VM load");if(snapshotRestoreFailpoint==4)std::_Exit(84);
 #endif
-}catch(...){nexa::snapshot::recover(coordinator);auto di=c->disks.find(id);if(di!=c->disks.end())for(const auto&[device,disk]:di->second){(void)device;disk->load();}vm.loadState(rollbackVm.string());throw;}nexa::snapshot::commitGroup(coordinator);const auto committedMarker=std::filesystem::path(std::string(diskDirectory)+".nexa-committed");{std::ofstream marker(committedMarker,std::ios::trunc);if(!marker)throw std::runtime_error("Cannot publish VM snapshot commit marker");marker<<"NEXA_BUNDLE_COMMITTED 1\n";marker.flush();if(!marker)throw std::runtime_error("Cannot write VM snapshot commit marker");}nexa::snapshot::syncFile(committedMarker);nexa::snapshot::syncDirectory(committedMarker.parent_path());std::filesystem::remove_all(rollbackDir);std::filesystem::remove(committedMarker);nexa::snapshot::syncDirectory(committedMarker.parent_path());});
+}catch(...){
+try { nexa::snapshot::recover(coordinator); }
+catch (...) {
+    // A Windows journal replacement can fail after every backup has already
+    // been copied to its target. Only refresh live state when every target
+    // matches its independently checksummed rollback image.
+    bool rollbackFilesVerified = false;
+    try {
+        nexa::snapshot::JournalPhase rollbackPhase{};
+        const auto rollbackEntries = nexa::snapshot::readJournal(coordinator, rollbackPhase);
+        rollbackFilesVerified = rollbackPhase == nexa::snapshot::JournalPhase::Prepared;
+        for (const auto& entry : rollbackEntries) {
+            if (!std::filesystem::exists(entry.target) ||
+                std::filesystem::file_size(entry.target) != entry.size ||
+                checksumFile(entry.target) != entry.checksum) {
+                rollbackFilesVerified = false;
+                break;
+            }
+        }
+    } catch (...) {
+        rollbackFilesVerified = false;
+    }
+    if (rollbackFilesVerified) {
+        auto refreshed = c->disks.find(id);
+        if (refreshed != c->disks.end())
+            for (const auto& [device, disk] : refreshed->second) {
+                (void)device;
+                disk->load();
+            }
+        vm.loadState(rollbackVm.string());
+    }
+    throw;
+}
+auto di=c->disks.find(id);if(di!=c->disks.end())for(const auto&[device,disk]:di->second){(void)device;disk->load();}vm.loadState(rollbackVm.string());throw;}nexa::snapshot::commitGroup(coordinator);const auto committedMarker=std::filesystem::path(std::string(diskDirectory)+".nexa-committed");{std::ofstream marker(committedMarker,std::ios::trunc);if(!marker)throw std::runtime_error("Cannot publish VM snapshot commit marker");marker<<"NEXA_BUNDLE_COMMITTED 1\n";marker.flush();if(!marker)throw std::runtime_error("Cannot write VM snapshot commit marker");}nexa::snapshot::syncFile(committedMarker);nexa::snapshot::syncDirectory(committedMarker.parent_path());std::filesystem::remove_all(rollbackDir);std::filesystem::remove(committedMarker);nexa::snapshot::syncDirectory(committedMarker.parent_path());});
 if(result==0){
  c->recoveryReport.attempted=1;
  c->recoveryReport.success=1;
