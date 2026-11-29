@@ -86,7 +86,7 @@ int main() {
     std::ifstream manifestInput(manifestPath, std::ios::binary);
     std::string original((std::istreambuf_iterator<char>(manifestInput)),
                          std::istreambuf_iterator<char>());
-    if (!manifestInput.eof() || original.empty())
+    if (manifestInput.bad() || original.empty())
         return fail("could not read the valid snapshot manifest");
 
     std::istringstream records(original);
