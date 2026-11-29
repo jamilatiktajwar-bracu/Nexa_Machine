@@ -62,7 +62,7 @@
 
 Nexa is being designed around a portable C++20 VM/kernel core, so users can choose their host platform and keep compatible guest images and workflows. Desktop targets are Windows, macOS and Linux; iOS/iPadOS requires a touch-first, sandbox-aware frontend and constrained runtime.
 
-**Status:** CLI and optional Qt6 desktop frontend exist today. Mobile frontend, platform packaging, and Windows/macOS CI are not yet complete. See [cross-platform architecture and milestones](docs/CROSS_PLATFORM.md) and [platform frontend roadmap](docs/PLATFORM_ARCHITECTURE.md).
+**Status:** The repository contains a Qt6 desktop frontend, an Android Jetpack Compose/JNI frontend, and an iOS SwiftUI/C-ABI frontend. The CI workflow is configured for Linux, Windows and macOS desktop builds, Android emulator lifecycle checks, and iOS simulator UI tests. Package/signing readiness and the latest run results must still be verified independently. See [cross-platform architecture and milestones](docs/CROSS_PLATFORM.md), [platform frontend status](docs/PLATFORM_ARCHITECTURE.md), and the [release validation checklist](docs/RELEASE_VALIDATION.md).
 
 
 ## Nexa OS 2.29 — Memory pressure diagnostics
@@ -74,7 +74,7 @@ Nexa is being designed around a portable C++20 VM/kernel core, so users can choo
 
 Nexa Machine is an educational C++20 virtual machine and OS-kernel simulator. It is not a hypervisor or a standalone bootable operating system.
 
-**Current development milestone: Nexa OS 2.32 (recovery telemetry).** The README history includes newer features than some earlier milestone summaries; see the current cross-platform frontend/recovery status and release validation checklist.
+**Current kernel feature milestone: Nexa OS 2.32 (recovery telemetry).** The CMake project/package version is 2.34.0; this project version is not a claim that the guest-kernel feature series is also at 2.34. See the current cross-platform frontend/recovery status and release validation checklist.
 
 Current kernel capabilities include:
 - Isolated guest processes with demand-paged virtual memory, TLB simulation, LRU replacement and optional disk-backed swap.
@@ -338,7 +338,7 @@ The reusable static target `nexa_vm_core` now contains the VM, assembler, cooper
 
 When Qt 6 Widgets is available, the desktop app exposes a **Multi-session workspace** tab alongside the profile-based VM. Create independent VM tabs, edit and run guest assembly, step/pause/resume/reset each session, and manage each session's own disk devices. Disk attach/detach/flush and VM-plus-disk checkpoint file operations use a cooperative GUI task queue. The existing profile workflow remains available in its original tab.
 
-The macOS CI job cross-compiles the portable VM core for iOS arm64. This is a core-library toolchain check only; a native iOS application and its UI/signing/package workflow remain future work. macOS, Windows and Linux desktop verification is performed by the CI matrix; Qt desktop GUI compilation currently runs on Linux where Qt 6 Widgets is installed.
+The macOS CI job builds the SwiftUI iOS simulator app and runs an XCTest background/terminate/relaunch recovery test; this is simulator verification, not a signed iOS archive or App Store submission. The Linux job builds the Android JNI/Compose debug APK and runs emulator lifecycle recovery checks. The desktop matrix configures Qt6 and tests/package stages on Linux, Windows and macOS. Actual outcomes remain tied to the latest CI run.
 
 
 ## Cross-platform frontend and recovery milestone
