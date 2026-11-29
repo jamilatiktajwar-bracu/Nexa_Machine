@@ -96,7 +96,7 @@ if(NEXA_BUILD_HOST_TOOLS)
   set_tests_properties(
    nexa_snapshot_journal_tests
    nexa_snapshot_c_api_recovery_tests
-   PROPERTIES TIMEOUT 180
+   PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
   )
  endif()
 endif()
