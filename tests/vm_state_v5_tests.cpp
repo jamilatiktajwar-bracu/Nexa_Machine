@@ -47,6 +47,28 @@ int main() {
     assert(restoredKeyboard.stepInstruction());
     assert(!restoredKeyboard.stepInstruction());
     assert(restoredKeyboard.deviceOutput() == "K");
+    restoredKeyboard.saveState(keyboardPath.string());
+    const auto keyboardV5Size = std::filesystem::file_size(keyboardPath);
+    constexpr std::uint64_t V5ExtendedTrailerBytes =
+        sizeof(std::uint64_t) + 7 * sizeof(std::uint8_t) +
+        sizeof(std::uint16_t) + sizeof(std::uint64_t) +
+        sizeof(std::uint32_t) + sizeof(std::uint32_t);
+    assert(keyboardV5Size > V5ExtendedTrailerBytes);
+    std::filesystem::resize_file(keyboardPath,
+        keyboardV5Size - V5ExtendedTrailerBytes);
+    {
+        std::fstream file(keyboardPath, std::ios::in | std::ios::out | std::ios::binary);
+        assert(file);
+        const char v4Magic[8] = {'N','E','X','A','S','T','0','4'};
+        file.seekp(0);
+        file.write(v4Magic, sizeof(v4Magic));
+        file.flush();
+        assert(file);
+    }
+    nexa::VM restoredV4Output;
+    restoredV4Output.loadState(keyboardPath.string());
+    assert(restoredV4Output.halted());
+    assert(restoredV4Output.deviceOutput() == "K");
 
     // Preserve interrupt vectors and the in-flight interrupt return stack.
     nexa::VM interrupt;
@@ -92,14 +114,12 @@ int main() {
 
     // NEXAST04 remains readable and defaults v5-only runtime fields.
     const auto v5Size = std::filesystem::file_size(graphicsPath);
-    constexpr std::uint64_t v4TrailerBytes =
-        sizeof(std::uint64_t); // Console output size; this fixture has no output.
     constexpr std::uint64_t v5TrailerBytes =
         sizeof(std::uint64_t) + 7 * sizeof(std::uint8_t) +
         sizeof(std::uint16_t) + sizeof(std::uint64_t) +
         sizeof(std::uint32_t) + sizeof(std::uint32_t);
     assert(v5Size > v5TrailerBytes);
-    const auto v4Size = v5Size - (v5TrailerBytes - v4TrailerBytes);
+    const auto v4Size = v5Size - v5TrailerBytes;
     std::filesystem::resize_file(graphicsPath, v4Size);
     {
         std::fstream file(graphicsPath, std::ios::in | std::ios::out | std::ios::binary);
@@ -116,8 +136,9 @@ int main() {
     assert(!restoredV4.pixel(7, 9));
     assert(restoredV4.breakpoints().empty());
     assert(restoredV4.deviceOutput().empty());
-    assert(!restoredV4.stepInstruction());
+    assert(restoredV4.stepInstruction());
     assert(restoredV4.pixel(0, 0)); // v4 defaults the old cursor to (0,0), color=1.
+    assert(!restoredV4.stepInstruction());
 
     std::remove(graphicsPath.string().c_str());
     std::remove(inputPath.string().c_str());
