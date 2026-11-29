@@ -57,6 +57,16 @@ int main(int argc, char** argv) {
     fs::remove_all(root);
     fs::create_directories(root);
 
+    // The Windows durable-flush path must preserve Unicode filesystem paths.
+    const auto unicodeFlushPath = root / fs::u8path(u8"journal-\u03bb-flush.txt");
+    write(unicodeFlushPath, "unicode durable flush");
+    nexa::snapshot::syncFile(unicodeFlushPath);
+    if (read(unicodeFlushPath) != "unicode durable flush") {
+        std::cerr << "Unicode-path durable flush verification failed\n";
+        return 1;
+    }
+    fs::remove(unicodeFlushPath);
+
     for (const std::string phase : {"after-disk-replacement", "after-vm-load"}) {
         write(target, "pre-crash-placeholder");
         const int status = nexa_test::runChildProcess(argv[0], {"--crash-child", phase});
