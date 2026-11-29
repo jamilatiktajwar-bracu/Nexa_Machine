@@ -27,7 +27,7 @@ int main() {
     nexa::VM restoredGraphics;
     restoredGraphics.loadState(graphicsPath.string());
     assert(restoredGraphics.stepInstruction());
-    assert(restoredGraphics.stepInstruction());
+    assert(!restoredGraphics.stepInstruction());
     assert(restoredGraphics.halted());
     assert(restoredGraphics.pixel(7, 9));
     assert(!restoredGraphics.pixel(8, 9));
@@ -116,6 +116,8 @@ int main() {
     assert(!restoredV4.pixel(7, 9));
     assert(restoredV4.breakpoints().empty());
     assert(restoredV4.deviceOutput().empty());
+    assert(!restoredV4.stepInstruction());
+    assert(restoredV4.pixel(0, 0)); // v4 defaults the old cursor to (0,0), color=1.
 
     std::remove(graphicsPath.string().c_str());
     std::remove(inputPath.string().c_str());
