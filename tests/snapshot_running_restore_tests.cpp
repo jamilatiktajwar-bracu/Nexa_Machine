@@ -22,7 +22,7 @@ int main() {
     if (!context) return 1;
 
     const auto fail = [&](const char* message) {
-        std::cerr << message << ": " << nexa_last_error(context) << '\\n';
+        std::cerr << message << ": " << nexa_last_error(context) << '\n';
         nexa_context_destroy(context);
         fs::remove_all(root);
         return 2;
@@ -32,7 +32,7 @@ int main() {
     if (nexa_session_create(context, "running-restore-preflight", 1024, &session) != 0)
         return fail("session creation failed");
     if (nexa_session_load_assembly(context, session,
-            "loop:\\nJMP loop\\n") != 0)
+            "loop:\nJMP loop\n") != 0)
         return fail("guest program load failed");
     if (nexa_snapshot_save_bundle(context, session, vmPath.string().c_str(),
                                   bundlePath.string().c_str()) != 0)
@@ -50,9 +50,11 @@ int main() {
         before.state != NEXA_RUNNING)
         return fail("session did not enter the running state");
 
-    if (nexa_snapshot_recover_bundle(context, session, vmPath.string().c_str(),
-                                     bundlePath.string().c_str()) == 0)
-        return fail("recovery unexpectedly mutated a running session");
+    const int recoveryResult = nexa_snapshot_recover_bundle(
+        context, session, vmPath.string().c_str(), bundlePath.string().c_str());
+    if (recoveryResult == 0 ||
+        std::string(nexa_last_error(context)).find("Pause the VM session") == std::string::npos)
+        return fail("recovery did not reject the running session");
 
     std::uint8_t observed = 0;
     NexaSessionInfo afterRecovery{};
@@ -62,9 +64,11 @@ int main() {
         afterRecovery.state != NEXA_RUNNING)
         return fail("recovery changed the live running VM");
 
-    if (nexa_snapshot_restore_bundle(context, session, vmPath.string().c_str(),
-                                     bundlePath.string().c_str()) == 0)
-        return fail("restore unexpectedly mutated a running session");
+    const int restoreResult = nexa_snapshot_restore_bundle(
+        context, session, vmPath.string().c_str(), bundlePath.string().c_str());
+    if (restoreResult == 0 ||
+        std::string(nexa_last_error(context)).find("Pause the VM session") == std::string::npos)
+        return fail("restore did not reject the running session");
 
     observed = 0;
     NexaSessionInfo afterRestore{};
@@ -76,6 +80,6 @@ int main() {
 
     nexa_context_destroy(context);
     fs::remove_all(root);
-    std::cout << "Running-session snapshot restore/recovery preflight tests passed\\n";
+    std::cout << "Running-session snapshot restore/recovery preflight tests passed\n";
     return 0;
 }
