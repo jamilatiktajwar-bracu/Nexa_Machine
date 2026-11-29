@@ -222,6 +222,7 @@ jobs:
             wait_for_status() {
               expected="$1"
               for attempt in $(seq 1 30); do
+                adb shell rm -f /sdcard/nexa-window.xml
                 adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
                 adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
                 if grep -Fq "$expected" /tmp/nexa-window.xml; then
@@ -277,10 +278,12 @@ jobs:
           xcrun simctl bootstatus "$DEVICE_ID" -b
           cd mobile/ios
           xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests -resultBundlePath NexaMachineUITests.xcresult CODE_SIGNING_ALLOWED=NO test
-      - name: Upload simulator app
+      - name: Upload simulator app and UI test evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nexa-ios-simulator
+          name: nexa-ios-simulator-and-test-results
           path: |
             mobile/ios/nexa-ios-simulator.zip
             mobile/ios/NexaMachineUITests.xcresult
+          if-no-files-found: warn
