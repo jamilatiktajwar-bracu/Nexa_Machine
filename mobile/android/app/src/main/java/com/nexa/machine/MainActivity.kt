@@ -126,6 +126,7 @@ private fun NexaScreen() {
                 val activeSession = session
                 val root = File(appContext.filesDir, "nexa/snapshot")
                 root.mkdirs()
+                File(root, "disks").mkdirs()
                 ioScope.launch {
                     val result = NexaNative.saveSnapshot(ctx, activeSession, root.absolutePath)
                     if (result != 0) android.util.Log.e("NexaMachine", "Background snapshot failed: " + NexaNative.lastError(ctx))
@@ -169,7 +170,7 @@ private fun NexaScreen() {
             OutlinedButton(onClick = { val rc = NexaNative.detachDisk(context, session); diskStatus = if (rc == 0) "Disk detached" else NexaNative.lastError(context) }) { Text("Detach disk") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { val root = File(appContext.filesDir, "nexa/snapshot"); root.mkdirs(); val rc = NexaNative.saveSnapshot(context, session, root.absolutePath); status = if (rc == 0) "Snapshot saved" else NexaNative.lastError(context) }) { Text("Save snapshot") }
+            OutlinedButton(onClick = { val root = File(appContext.filesDir, "nexa/snapshot"); root.mkdirs(); File(root, "disks").mkdirs(); val rc = NexaNative.saveSnapshot(context, session, root.absolutePath); status = if (rc == 0) "Snapshot saved" else NexaNative.lastError(context) }) { Text("Save snapshot") }
             OutlinedButton(onClick = { running = false; val root = File(appContext.filesDir, "nexa/snapshot"); val rc = NexaNative.restoreSnapshot(context, session, root.absolutePath); status = if (rc == 0) "Snapshot restored" else NexaNative.lastError(context); console = NexaNative.console(context, session) }) { Text("Restore snapshot") }
         }
         OutlinedTextField(input, { input = it }, label = { Text("Guest keyboard input") }, modifier = Modifier.fillMaxWidth())
