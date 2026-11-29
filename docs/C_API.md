@@ -25,7 +25,7 @@ Link the same static core into a native C++ JNI layer. Kotlin/Compose calls a na
 - Use bounded `nexa_session_run` budgets or repeated `nexa_session_step` calls.
 - Guest RAM access is checked by the VM and errors are returned.
 - The single-VM `nexa_snapshot_save` / `nexa_snapshot_load` APIs store execution state only; use `nexa_snapshot_save_bundle` / `nexa_snapshot_restore_bundle` to include attached disk images. Workspace profiles are not included.
-- Bundle saves write immutable payloads under `generations/<generation-id>/`, flush and verify them, then atomically publish `manifest.txt` as the commit point. A crash before manifest publication leaves the previous generation active; the newest previous generation is retained as an additional recovery point. Manifest version 1 remains readable; new saves use version 2.
+- Bundle saves write immutable payloads under `generations/<generation-id>/`, flush and verify them, then atomically publish `manifest.txt` as the commit point. A crash before manifest publication leaves the previous generation active; the newest previous generation is retained as an additional recovery point. Manifest version 1 remains readable; new saves use version 2. Version-2 manifest parsing rejects traversal paths that escape the generation directory and duplicate device IDs before applying VM or disk payloads.
 - SwiftUI/iOS and Jetpack Compose/Android frontends are implemented prototypes. CI builds simulator/emulator artifacts, but signing, store delivery, and physical-device validation are separate release gates.
 
 

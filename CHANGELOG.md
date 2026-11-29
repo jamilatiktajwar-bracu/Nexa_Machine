@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased] — Cross-platform recovery and CI hardening
+- Added C API manifest-security regression coverage for path traversal and duplicate device IDs; failed restores must preserve current RAM and disk bytes before a valid retry succeeds.
+- Extended running-session restore/recovery tests to verify attached disk sectors remain unchanged along with VM RAM and lifecycle state.
 - Extended VM state to preserve console output in `NEXAST04`, retaining `NEXAST03` read compatibility with a legacy-format regression fixture.
 - Added a restore/recovery preflight that rejects operations on running sessions before any VM or disk mutation, with a dedicated CTest preserving live RAM and lifecycle state.
 - Hardened snapshot-generation pruning across macOS canonical-path aliases while closing directory enumeration before deleting obsolete generations.
