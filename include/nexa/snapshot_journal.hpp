@@ -209,15 +209,22 @@ inline void writeJournalLink(const std::filesystem::path& sidecar,
 }
 inline void recover(const std::filesystem::path& journal) {
     if (!std::filesystem::exists(journal)) return;
-    std::ifstream in(journal);
-    std::string magic;
-    in >> magic;
-    if (magic == "NEXA_SNAPSHOT_LINK") {
-        unsigned version = 0;
-        std::string coordinator;
-        in >> version >> std::quoted(coordinator);
-        if (!in || version != 1 || coordinator.empty())
-            throw std::runtime_error("Invalid snapshot journal link");
+    bool isLink = false;
+    std::string coordinator;
+    {
+        std::ifstream in(journal);
+        std::string magic;
+        in >> magic;
+        if (!in) throw std::runtime_error("Cannot read snapshot journal header");
+        isLink = magic == "NEXA_SNAPSHOT_LINK";
+        if (isLink) {
+            unsigned version = 0;
+            in >> version >> std::quoted(coordinator);
+            if (!in || version != 1 || coordinator.empty())
+                throw std::runtime_error("Invalid snapshot journal link");
+        }
+    } // Close the journal/sidecar before recovery can atomically replace or remove it.
+    if (isLink) {
         recoverCoordinator(coordinator);
         return;
     }
