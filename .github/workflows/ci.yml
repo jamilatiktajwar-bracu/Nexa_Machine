@@ -244,6 +244,7 @@ jobs:
               fi
               adb shell input keyevent KEYCODE_HOME
               sleep 3
+              adb shell run-as com.nexa.machine test -s files/nexa/snapshot/disks/manifest.txt
               adb shell am force-stop com.nexa.machine
             done
             launch_and_capture_ui
@@ -274,9 +275,11 @@ jobs:
           xcrun simctl boot "$DEVICE_ID"
           xcrun simctl bootstatus "$DEVICE_ID" -b
           cd mobile/ios
-          xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests -resultBundlePath NexaMachineUITests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Upload simulator app
         uses: actions/upload-artifact@v4
         with:
           name: nexa-ios-simulator
-          path: mobile/ios/nexa-ios-simulator.zip
+          path: |
+            mobile/ios/nexa-ios-simulator.zip
+            mobile/ios/NexaMachineUITests.xcresult
