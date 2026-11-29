@@ -140,25 +140,23 @@ std::string createSnapshotGenerationId() {
 }
 
 void pruneSnapshotGenerations(const std::filesystem::path& directory,
-                              const std::filesystem::path& activeGeneration) noexcept {
+                              const std::filesystem::path& activeGeneration,
+                              const std::filesystem::path& previousCommittedGeneration) noexcept {
     try {
         const auto root = directory / "generations";
         if (!std::filesystem::exists(root)) return;
-        std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> entries;
+        const auto active = std::filesystem::weakly_canonical(activeGeneration);
+        const auto previous = previousCommittedGeneration.empty()
+            ? std::filesystem::path{}
+            : std::filesystem::weakly_canonical(previousCommittedGeneration);
         for (const auto& entry : std::filesystem::directory_iterator(root)) {
-            if (entry.is_directory() && entry.path().filename().string().starts_with("gen-"))
-                entries.emplace_back(entry.last_write_time(), entry.path());
-        }
-        std::sort(entries.begin(), entries.end(), [](const auto& left, const auto& right) {
-            return left.first > right.first;
-        });
-        std::size_t previousKept = 0;
-        for (const auto& [modified, path] : entries) {
-            (void)modified;
-            if (path == activeGeneration) continue;
-            if (previousKept++ == 0) continue; // Retain one previous generation as a recovery point.
+            if (!entry.is_directory() || !entry.path().filename().string().starts_with("gen-"))
+                continue;
+            const auto candidate = std::filesystem::weakly_canonical(entry.path());
+            if (candidate == active || (!previous.empty() && candidate == previous))
+                continue;
             std::error_code error;
-            std::filesystem::remove_all(path, error);
+            std::filesystem::remove_all(entry.path(), error);
         }
         nexa::snapshot::syncDirectory(root);
     } catch (...) {
@@ -232,6 +230,20 @@ return guard(c,[&]{
         for(const auto&[device,path]:pi->second) c->disks.at(id).at(device)->flush();
 
     const auto dir=std::filesystem::path(diskDirectory);
+    const auto vmFile=std::filesystem::path(vmPath);
+    // Remember the generation currently selected by the manifest. Failed
+    // saves can leave newer orphan directories, so timestamps are not a
+    // reliable way to identify the previous committed recovery point.
+    std::filesystem::path previousCommittedGeneration;
+    if (std::filesystem::exists(dir/"manifest.txt")) {
+        try {
+            const auto previous = readSnapshotBundleManifest(dir, vmFile);
+            if (previous.version == 2)
+                previousCommittedGeneration = previous.vmFile.parent_path();
+        } catch (...) {
+            // A new complete generation may repair an unreadable old manifest.
+        }
+    }
     const auto generations=dir/"generations";
     std::filesystem::create_directories(generations);
     nexa::snapshot::syncDirectory(dir);
@@ -242,11 +254,11 @@ return guard(c,[&]{
     nexa::snapshot::syncDirectory(generations);
 
     const auto vmRelative=std::filesystem::path("generations")/generationId/"session.vm";
-    const auto vmFile=dir/vmRelative;
+    const auto vmPayloadFile=dir/vmRelative;
     const auto tempVm=std::filesystem::path(vmFile.string()+".tmp");
     vm.saveState(tempVm.string());
     nexa::snapshot::syncFile(tempVm);
-    nexa::snapshot::publishFileAtomically(tempVm,vmFile);
+    nexa::snapshot::publishFileAtomically(tempVm,vmPayloadFile);
 
     struct PendingDisk {
         std::filesystem::path relative;
@@ -276,7 +288,7 @@ return guard(c,[&]{
     std::ofstream manifest(manifestTemp,std::ios::trunc);
     if(!manifest) throw std::runtime_error("Cannot create snapshot manifest");
     manifest<<"NEXA_BUNDLE 2\nVM "<<std::quoted(vmRelative.generic_string())<<" "
-            <<std::filesystem::file_size(vmFile)<<" "<<checksumFile(vmFile)<<"\n";
+            <<std::filesystem::file_size(vmPayloadFile)<<" "<<checksumFile(vmPayloadFile)<<"\n";
     for(const auto&[device,disk]:diskFiles)
         manifest<<"DISK "<<device<<" "<<std::quoted(disk.relative.generic_string())<<" "
                 <<std::filesystem::file_size(disk.file)<<" "<<checksumFile(disk.file)<<"\n";
@@ -296,7 +308,7 @@ return guard(c,[&]{
     // referenced payload has already been flushed and published.
     nexa::snapshot::publishFileAtomically(manifestTemp,dir/"manifest.txt");
     nexa::snapshot::syncDirectory(dir);
-    pruneSnapshotGenerations(dir,generationDir);
+    pruneSnapshotGenerations(dir,generationDir,previousCommittedGeneration);
 });
 }
 int nexa_snapshot_recover_bundle(NexaContext*c,uint64_t id,const char*vmPath,const char*diskDirectory){
