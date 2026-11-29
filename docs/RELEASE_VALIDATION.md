@@ -26,8 +26,8 @@ This checklist separates source-level features, automated CI evidence, and relea
 ### 4. Recovery and storage integrity
 - [ ] VM-plus-disk snapshot bundle: verify manifest version, file lengths, and checksums before applying.
 - [ ] Fault injection: corrupt manifest, checksum, truncated state, missing disk, and mismatched attached-device set; assert restore fails without changing the live session.
-- [ ] Rollback test: inject failure after VM state apply and after disk copy; verify both VM and disk return to pre-restore state.
-- [ ] Crash-consistency boundary: kill the process at each documented restore phase and verify restart behavior. Power-loss durability is not claimed unless tested with durable writes and an appropriate test harness.
+- [ ] Rollback test: inject failure after VM state apply and after disk copy; verify both VM and disk return to pre-restore state. C API regression tests also assert that restore diagnostics report `RESTORE_FAILED` rather than preserving a successful preflight recovery status.
+- [ ] Crash-consistency boundary: the C API/mobile restore path uses a coordinated transaction journal and subprocess crash/restart tests; the Qt GUI bundle path still uses in-process rollback only. Keep those guarantees distinct. Power-loss durability is not claimed unless tested with durable writes and an appropriate test harness.
 - [ ] Repeated save/restore cycles; the desktop CI matrix now repeats the snapshot journal and C API crash-recovery tests three times per OS. Review the run result and test logs before marking this passed.
 
 ### 5. Release artifacts
