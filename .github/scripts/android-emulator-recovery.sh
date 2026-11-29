@@ -73,8 +73,11 @@ PY
   return 1
 }
 launch_and_capture_ui() {
-  adb shell am start -W -n com.nexa.machine/.MainActivity
-  for attempt in $(seq 1 90); do
+  # am start -W has a short framework timeout on a cold emulator. It can
+  # report "Status: timeout" even though the Activity is still starting.
+  # Launch asynchronously and let the UI probe below verify visibility.
+  adb shell am start -n com.nexa.machine/.MainActivity >/tmp/nexa-am-start.txt 2>&1 || true
+  for attempt in $(seq 1 180); do
     adb shell rm -f /sdcard/nexa-window.xml
     adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
     adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
@@ -88,6 +91,7 @@ launch_and_capture_ui() {
   done
   echo 'Nexa launcher UI did not become visible' >&2
   cat /tmp/nexa-window.xml >&2 || true
+  cat /tmp/nexa-am-start.txt >&2 || true
   return 1
 }
 wait_for_status() {
