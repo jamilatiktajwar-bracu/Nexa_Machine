@@ -8,6 +8,7 @@
 
 int main() {
     const auto graphicsPath = std::filesystem::temp_directory_path() / "nexa-state-v5-graphics.vm";
+    const auto blackGraphicsPath = std::filesystem::temp_directory_path() / "nexa-state-v5-black-graphics.vm";
     const auto inputPath = std::filesystem::temp_directory_path() / "nexa-state-v5-keyboard.vm";
     const auto keyboardV4Path = std::filesystem::temp_directory_path() / "nexa-state-v4-keyboard.vm";
     const auto interruptPath = std::filesystem::temp_directory_path() / "nexa-state-v5-interrupt.vm";
@@ -22,7 +23,7 @@ int main() {
         {nexa::Opcode::Output, nexa::VM::GraphicsXPort},
         {nexa::Opcode::LoadImmediate, 9},
         {nexa::Opcode::Output, nexa::VM::GraphicsYPort},
-        {nexa::Opcode::LoadImmediate, 0},
+        {nexa::Opcode::LoadImmediate, 1},
         {nexa::Opcode::Output, nexa::VM::GraphicsColorPort},
         {nexa::Opcode::Output, nexa::VM::GraphicsDrawPort},
         {nexa::Opcode::Halt, 0}
@@ -34,8 +35,27 @@ int main() {
     assert(restoredGraphics.stepInstruction());
     assert(!restoredGraphics.stepInstruction());
     assert(restoredGraphics.halted());
-    assert(restoredGraphics.pixel(7, 9)); // The cursor is restored from the checkpoint.
+    assert(restoredGraphics.pixel(7, 9)); // The saved graphics cursor is restored.
     assert(!restoredGraphics.pixel(8, 9));
+
+    nexa::VM blackGraphics(1024);
+    blackGraphics.loadProgram({
+        {nexa::Opcode::LoadImmediate, 7},
+        {nexa::Opcode::Output, nexa::VM::GraphicsXPort},
+        {nexa::Opcode::LoadImmediate, 9},
+        {nexa::Opcode::Output, nexa::VM::GraphicsYPort},
+        {nexa::Opcode::LoadImmediate, 0},
+        {nexa::Opcode::Output, nexa::VM::GraphicsColorPort},
+        {nexa::Opcode::Output, nexa::VM::GraphicsDrawPort},
+        {nexa::Opcode::Halt, 0}
+    });
+    for (int index = 0; index < 6; ++index) assert(blackGraphics.stepInstruction());
+    blackGraphics.saveState(blackGraphicsPath.string());
+    nexa::VM restoredBlackGraphics;
+    restoredBlackGraphics.loadState(blackGraphicsPath.string());
+    assert(restoredBlackGraphics.stepInstruction());
+    assert(!restoredBlackGraphics.stepInstruction());
+    assert(!restoredBlackGraphics.pixel(7, 9)); // Saved graphics color zero must remain zero.
 
     // Preserve queued keyboard data that has not yet been consumed.
     nexa::VM keyboard(1024);
@@ -201,6 +221,7 @@ int main() {
     assert(!restoredV4.stepInstruction());
 
     std::remove(graphicsPath.string().c_str());
+    std::remove(blackGraphicsPath.string().c_str());
     std::remove(inputPath.string().c_str());
     std::remove(keyboardV4Path.string().c_str());
     std::remove(interruptPath.string().c_str());
