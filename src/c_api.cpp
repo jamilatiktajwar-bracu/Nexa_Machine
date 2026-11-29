@@ -255,7 +255,7 @@ return guard(c,[&]{
 
     const auto vmRelative=std::filesystem::path("generations")/generationId/"session.vm";
     const auto vmPayloadFile=dir/vmRelative;
-    const auto tempVm=std::filesystem::path(vmFile.string()+".tmp");
+    const auto tempVm=std::filesystem::path(vmPayloadFile.string()+".tmp");
     vm.saveState(tempVm.string());
     nexa::snapshot::syncFile(tempVm);
     nexa::snapshot::publishFileAtomically(tempVm,vmPayloadFile);

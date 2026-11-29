@@ -18,6 +18,24 @@ assert(std::filesystem::exists(committedGeneration));assert(!std::filesystem::ex
 {std::size_t generations=0;for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::path(bundleDir)/"generations"))if(entry.is_directory())++generations;assert(generations==2);}
 sector.fill(0x55);assert(nexa_disk_write_sector(c,guestId,1,sector.data())==0);assert(nexa_disk_flush(c,guestId)==0);
 nexa_snapshot_test_set_save_failpoint(2);assert(nexa_snapshot_save_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())<0);nexa_snapshot_test_set_save_failpoint(0);
+{
+    std::ifstream manifest(std::filesystem::path(bundleDir)/"manifest.txt");
+    std::string magic,kind,vmRelative,diskRelative;
+    unsigned version=0;
+    uintmax_t vmSize=0,diskSize=0;
+    uint64_t vmHash=0,diskHash=0;
+    std::uint32_t device=0;
+    manifest>>magic>>version>>kind>>std::quoted(vmRelative)>>vmSize>>vmHash;
+    assert(manifest&&magic=="NEXA_BUNDLE"&&version==2&&kind=="VM");
+    manifest>>kind>>device>>std::quoted(diskRelative)>>diskSize>>diskHash;
+    assert(manifest&&kind=="DISK"&&device==0);
+    std::filesystem::copy_file(std::filesystem::path(bundleDir)/vmRelative,vmSnapshot,std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::copy_file(std::filesystem::path(bundleDir)/diskRelative,std::filesystem::path(bundleDir)/"device-0.disk",std::filesystem::copy_options::overwrite_existing);
+    const auto manifestTemp=std::filesystem::path(bundleDir)/"manifest.txt.tmp";
+    {std::ofstream legacy(manifestTemp,std::ios::trunc);assert(legacy);legacy<<"NEXA_BUNDLE 1\\nVM "<<vmSize<<" "<<vmHash<<"\\nDISK "<<device<<" "<<diskSize<<" "<<diskHash<<"\\n";legacy.flush();assert(legacy);}
+    std::filesystem::remove(std::filesystem::path(bundleDir)/"manifest.txt");
+    std::filesystem::rename(manifestTemp,std::filesystem::path(bundleDir)/"manifest.txt");
+}
 assert(nexa_snapshot_restore_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str())==0);
 NexaRecoveryReport restoreReport{};assert(nexa_snapshot_recovery_report_get(c,&restoreReport)==0&&restoreReport.attempted==1&&restoreReport.success==1&&std::strcmp(restoreReport.phase,"RESTORED")==0);sector.fill(0);assert(nexa_disk_read_sector(c,guestId,1,sector.data())==0&&sector[0]==0x7c);
 /* Inject failures at both restore commit boundaries and verify live state rollback. */
