@@ -45,3 +45,25 @@ For each gate, capture the workflow URL and result, commit SHA, artifact name, c
 ## Known scope boundary
 
 Nexa Machine is a portable educational VM and OS-kernel simulator, not a hardware hypervisor or bootable production OS. FNV-1a snapshot checksums detect accidental corruption but are not authentication. GUI smoke tests and simulator/emulator tests do not replace testing on physical devices. Mobile release signing and platform store readiness must be verified independently.
+
+## Optional signed-mobile workflow
+
+The `workflow_dispatch` trigger includes a `build_signed_mobile` boolean input, defaulting to false. Enable it only after the repository secrets below have been configured. The signing jobs are skipped during ordinary push and pull-request CI runs.
+
+### Android APK/AAB secrets
+- `NEXA_ANDROID_KEYSTORE_BASE64`: base64-encoded release keystore.
+- `NEXA_ANDROID_STORE_PASSWORD`: keystore password.
+- `NEXA_ANDROID_KEY_ALIAS`: release key alias.
+- `NEXA_ANDROID_KEY_PASSWORD`: release key password.
+
+The job runs `bundleRelease` and `assembleRelease`, verifies the APK with `apksigner`, verifies the AAB with `jarsigner`, and publishes SHA-256 checksums with the signed artifacts.
+
+### iOS archive secrets
+- `NEXA_IOS_DISTRIBUTION_P12_BASE64`: base64-encoded Apple Distribution certificate and private key in PKCS#12 format.
+- `NEXA_IOS_DISTRIBUTION_P12_PASSWORD`: PKCS#12 import password.
+- `NEXA_IOS_PROVISIONING_PROFILE_BASE64`: base64-encoded provisioning profile whose application identifier exactly matches the configured team ID plus `org.nexa.machine`.
+- `NEXA_IOS_TEAM_ID`: Apple Developer team identifier.
+
+The job imports the certificate into an ephemeral CI keychain, installs the provisioning profile, creates a device-targeted `.xcarchive`, verifies the app signature and Team ID, and uploads the archive with SHA-256 metadata. It does not export an IPA or submit the app to App Store Connect.
+
+Never commit signing files or secret values to the repository. Do not enable the signed-mobile input until credentials, certificate expiry, bundle identifier, and provisioning-profile entitlements have been independently checked.
