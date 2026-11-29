@@ -25,14 +25,14 @@ Link the same static core into a native C++ JNI layer. Kotlin/Compose calls a na
 - Use bounded `nexa_session_run` budgets or repeated `nexa_session_step` calls.
 - Guest RAM access is checked by the VM and errors are returned.
 - Snapshots store VM execution state, not disk images or workspace profiles.
-- The mobile frontends and platform packaging are not yet implemented.
+- SwiftUI/iOS and Jetpack Compose/Android frontends are implemented prototypes. CI builds simulator/emulator artifacts, but signing, store delivery, and physical-device validation are separate release gates.
 
 
 ## Multi-device block storage (C API)
 
 A session may attach multiple disk images with unique 32-bit device IDs using `nexa_disk_attach_device`. The legacy `nexa_disk_attach` is device ID 0. Query attached device count with `nexa_disk_device_count`; use the `*_device` sector and flush functions to address a specific device. Detach with `nexa_disk_detach(context, session, device, flush_before_detach)`; pass nonzero to flush pending writes before releasing the image. Detaching device 0 also disables the legacy guest `SYS A=4/5` handler. Session removal releases all attached devices.
 
-For arbitrary guest RAM buffers, `nexa_disk_read_to_guest` and `nexa_disk_write_from_guest` transfer exactly one 512-byte sector at a checked 16-bit guest address. The complete buffer must fit in RAM. These host-mediated calls are synchronous; asynchronous queueing and interrupt completion are a later milestone. VM snapshots still do not include disk image contents, so coordinated VM+disk snapshots are not yet atomic.
+For arbitrary guest RAM buffers, `nexa_disk_read_to_guest` and `nexa_disk_write_from_guest` transfer exactly one 512-byte sector at a checked 16-bit guest address. The complete buffer must fit in RAM. These host-mediated calls are synchronous; asynchronous queueing and interrupt completion are a later milestone. The single-VM `nexa_snapshot_save` / `nexa_snapshot_load` APIs do not include disk image contents; use the bundle APIs below when VM and attached disks must be checkpointed together.
 
 
 ## Guest descriptor I/O and cooperative completion
@@ -42,4 +42,9 @@ A guest can submit a disk operation with `nexa_disk_submit_guest`. The descripto
 
 ## Coordinated VM + disk snapshots
 
-Use `nexa_snapshot_save_bundle` to flush all currently attached disks, save VM execution state, and copy each attached image into a bundle directory named `device-<id>.disk`. `nexa_snapshot_restore_bundle` restores each currently attached disk image and reloads it into the virtual disk cache before restoring VM state. The caller must keep the same device IDs attached and serialize all context operations during save/restore. This is a coordinated single-process checkpoint, not a crash-atomic multi-file transaction; retain a backup of important disk images until stronger journaled atomicity is implemented.
+Use `nexa_snapshot_save_bundle` to flush all currently attached disks, save VM execution state, and copy each attached image into a bundle directory named `device-<id>.disk`. `nexa_snapshot_restore_bundle` restores each currently attached disk image and reloads it into the virtual disk cache before restoring VM state. The caller must keep the same device IDs attached and serialize all context operations during save/restore. The restore path validates bundle manifest sizes/checksums before applying state, creates rollback images, writes a coordinated PREPARED/COMMITTED journal and per-disk links, and publishes a VM commit marker. `nexa_snapshot_recover_bundle` (also invoked by `nexa_session_create_recovering`) resolves an interrupted transaction before normal disk attachment. `nexa_snapshot_recovery_report_get` reports the last recovery/restore result; successful bundle restore reports phase `RESTORED`, a failed snapshot apply reports `RESTORE_FAILED`, while an interrupted-recovery failure preserves its `PREPARED` or `CORRUPT` phase. The journaled path is covered by subprocess crash/restart tests, but this does not guarantee recovery from every power-loss, filesystem, or hardware failure. FNV-1a is not cryptographic authentication.
+
+
+## Recovery diagnostics
+
+Call `nexa_snapshot_recovery_report_get` after session startup recovery or bundle restore. The report contains whether recovery was attempted, whether it succeeded, a phase, affected path, reason, and recommended action. Treat `RESTORE_FAILED` as a failed restore even when local rollback appears to have completed; inspect the reported error and verify the live VM/disk state before continuing. A `RESTORED` result means the bundle was validated and applied by the C ABI path, not that physical storage durability or authenticity has been proven.
