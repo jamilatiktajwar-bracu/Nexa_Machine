@@ -319,15 +319,15 @@ The desktop UI now supports selecting and creating VM profiles, loading assembly
 
 ## Desktop manager updates
 
-The Qt frontend now has cooperative timer-driven Start/Pause/Resume/Stop controls, instruction-level monitoring, breakpoint-aware execution, disk image inspection/flush/import/export, profile lifecycle controls, and snapshot actions. Mobile frontend remains architecture/documentation only. See [GUI manager guide](docs/GUI_VM_MANAGER.md).
+The Qt frontend now has cooperative timer-driven Start/Pause/Resume/Stop controls, instruction-level monitoring, breakpoint-aware execution, disk image inspection/flush/import/export, profile lifecycle controls, and snapshot actions. The SwiftUI iOS and Jetpack Compose Android frontends now use the same portable C ABI core. See [GUI manager guide](docs/GUI_VM_MANAGER.md) and [cross-platform frontend status](docs/CROSS_PLATFORM_FRONTENDS.md).
 
 ## VM session manager core
 
-The portable `SessionManager` API creates independent VM instances with stable session IDs, per-session RAM, lifecycle state, cooperative execution budgets, breakpoints, stepping, reset, stop, and VM-state snapshots. A regression suite checks session isolation and state transitions. The Qt frontend is not yet wired to this registry; multi-session GUI tabs remain planned.
+The portable `SessionManager` API creates independent VM instances with stable session IDs, per-session RAM, lifecycle state, cooperative execution budgets, breakpoints, stepping, reset, stop, and VM-state snapshots. A regression suite checks session isolation and state transitions. The Qt multi-session workspace uses independent session instances, editors, disk registries and cooperative disk queues.
 
 ## Native frontend bridge
 
-A portable C ABI (`include/nexa/c_api.h`) is now available for Swift/Objective-C++, Kotlin/JNI, and other FFI clients. It exposes opaque contexts, session lifecycle, bounded execution, status, RAM access, and snapshots with error strings. C API tests are part of CMake/CTest. Native mobile apps are still not implemented.
+A portable C ABI (`include/nexa/c_api.h`) is now available for Swift/Objective-C++, Kotlin/JNI, and other FFI clients. It exposes opaque contexts, session lifecycle, bounded execution, status, RAM access, and snapshots with error strings. C API tests are part of CMake/CTest. Both native mobile apps are present; their signing and store-distribution workflows remain separate release gates.
 
 ## Standalone portable core
 
@@ -343,4 +343,4 @@ The macOS CI job builds the SwiftUI iOS simulator app and runs an XCTest backgro
 
 ## Cross-platform frontend and recovery milestone
 
-See [cross-platform frontend and recovery status](docs/CROSS_PLATFORM_FRONTENDS.md) for the Qt guest disk scheduler, snapshot integrity and rollback, session persistence, SwiftUI iOS starter, Android JNI starter, and CI coverage.
+See [cross-platform frontend and recovery status](docs/CROSS_PLATFORM_FRONTENDS.md) for the Qt guest disk scheduler, snapshot integrity and rollback, session persistence, SwiftUI iOS app, Android Compose/JNI app, and cross-platform CI coverage.
