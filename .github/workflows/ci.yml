@@ -170,11 +170,20 @@ jobs:
         run: curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip && unzip -q /tmp/gradle.zip -d /tmp && echo /tmp/gradle-8.9/bin >> "$GITHUB_PATH"
       - name: Build Android debug APK
         run: gradle -p mobile/android assembleDebug
+      - name: Generate and verify Android APK checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile/android/app/build/outputs/apk/debug
+          sha256sum app-debug.apk > SHA256SUMS
+          sha256sum --check SHA256SUMS
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: nexa-android-debug-apk
-          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            mobile/android/app/build/outputs/apk/debug/SHA256SUMS
       - name: Android instrumented tests
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -265,6 +274,13 @@ jobs:
         run: xcodebuild -downloadPlatform iOS && xcrun simctl list runtimes
       - name: Build SwiftUI simulator app
         run: cd mobile/ios && xcodegen generate && xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios-app -configuration Debug CODE_SIGNING_ALLOWED=NO build && ditto -c -k --sequesterRsrc --keepParent build-ios-app/Build/Products/Debug-iphonesimulator/NexaMachine.app nexa-ios-simulator.zip
+      - name: Generate and verify iOS simulator archive checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile/ios
+          shasum -a 256 nexa-ios-simulator.zip > SHA256SUMS
+          shasum -a 256 --check SHA256SUMS
       - name: iOS app termination and relaunch recovery tests
         shell: bash
         run: |
@@ -285,5 +301,6 @@ jobs:
           name: nexa-ios-simulator-and-test-results
           path: |
             mobile/ios/nexa-ios-simulator.zip
+            mobile/ios/SHA256SUMS
             mobile/ios/NexaMachineUITests.xcresult
           if-no-files-found: warn
