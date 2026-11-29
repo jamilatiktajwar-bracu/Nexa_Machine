@@ -107,7 +107,7 @@ jobs:
         run: |
           pkg=$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)
           (cd release && sha256sum "$(basename "$pkg")" > SHA256SUMS)
-          printf 'NexaMachine\\nVersion: %s\\nCommit: %s\\nPlatform: %s\\n' '${{ github.ref_name }}' '${{ github.sha }}' '${{ runner.os }}' > release/BUILDINFO.txt
+          printf 'NexaMachine\nVersion: %s\\nCommit: %s\\nPlatform: %s\\n' '${{ github.ref_name }}' '${{ github.sha }}' '${{ runner.os }}' > release/BUILDINFO.txt
       - name: Generate release metadata (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -207,6 +207,7 @@ jobs:
             launch_and_capture_ui() {
               adb shell am start -W -n com.nexa.machine/.MainActivity
               for attempt in $(seq 1 30); do
+                adb shell rm -f /sdcard/nexa-window.xml
                 adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
                 adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
                 if grep -Fq 'Nexa Machine' /tmp/nexa-window.xml; then
