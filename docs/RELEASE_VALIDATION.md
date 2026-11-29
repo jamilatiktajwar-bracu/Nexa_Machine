@@ -19,8 +19,8 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Verify the staged CLI and GUI are executable/launchable, not merely present in the archive.
 
 ### 3. Mobile build and lifecycle
-- [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, instrumentation smoke, install/launch, force-stop and relaunch recovery.
-- [ ] iOS: simulator app build and launch smoke; test terminate/relaunch persistence; archive with signing configured separately.
+- [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, instrumentation smoke, install/launch, force-stop and relaunch recovery. CI now exercises the launcher lifecycle and asserts snapshot-manifest creation plus "Workspace restored" after relaunch; wait for a green run before marking this passed.
+- [ ] iOS: simulator app build and launch smoke; XCTest UI lifecycle test backgrounds, terminates and relaunches the app; archive with signing configured separately. CI uploads the .xcresult; wait for a green run before marking this passed.
 - [ ] Record signing identity, provisioning profile, bundle identifier, and artifact SHA-256 for signed deliverables. Never report signed artifacts unless the signing job completed and the signature was inspected.
 
 ### 4. Recovery and storage integrity
@@ -33,7 +33,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 ### 5. Release artifacts
 - [ ] Clean build from a fresh checkout.
 - [ ] Package listing and install/launch verification on the target OS.
-- [ ] SHA-256 checksum generation and verification after artifact upload/download.
+- [ ] SHA-256 checksum generation and verification before artifact upload is now part of the desktop CI workflow; verify the uploaded artifact checksum again after download.
 - [ ] SBOM/dependency inventory and license notices included.
 - [ ] Release notes enumerate known limitations and supported host/architecture combinations.
 - [ ] Signing, notarization, and store submission are separately verified where applicable.
