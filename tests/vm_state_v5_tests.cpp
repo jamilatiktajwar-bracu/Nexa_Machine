@@ -179,25 +179,19 @@ int main() {
         {nexa::Opcode::Syscall, 0},
         {nexa::Opcode::Halt, 0}
     });
+    bool retrySnapshotRejected = false;
     retry.setSyscallHandler([&](std::uint8_t, std::uint8_t) {
         retry.retryCurrentInstruction();
-        bool rejected = false;
         try {
             retry.saveState(retryPath.string());
         } catch (const std::logic_error&) {
-            rejected = true;
+            retrySnapshotRejected = true;
         }
-        assert(rejected);
         return static_cast<std::uint8_t>(99);
     });
     assert(retry.stepInstruction());
     assert(retry.stepInstruction());
-    bool retrySnapshotRejected = false;
-    try {
-        retry.stepInstruction();
-    } catch (const std::logic_error&) {
-        retrySnapshotRejected = true;
-    }
+    assert(retry.stepInstruction());
     assert(retrySnapshotRejected);
     assert(!std::filesystem::exists(retryPath));
     assert(retry.privilegeMode() == nexa::PrivilegeMode::User);
