@@ -1,0 +1,54 @@
+# Install and exercise the real launcher app after instrumentation.
+# Sending HOME allows the Activity's ON_STOP observer to persist the
+# coordinated VM+disk bundle before force-stop kills the process.
+gradle -p mobile/android installDebug
+launch_and_capture_ui() {
+  adb shell am start -W -n com.nexa.machine/.MainActivity
+  for attempt in $(seq 1 30); do
+    adb shell rm -f /sdcard/nexa-window.xml
+    adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
+    adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
+    if grep -Fq 'Nexa Machine' /tmp/nexa-window.xml; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo 'Nexa launcher UI did not become visible' >&2
+  cat /tmp/nexa-window.xml >&2 || true
+  return 1
+}
+wait_for_status() {
+  expected="$1"
+  for attempt in $(seq 1 30); do
+    adb shell rm -f /sdcard/nexa-window.xml
+    adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
+    adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
+    if grep -Fq "$expected" /tmp/nexa-window.xml; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Expected app status not found: $expected" >&2
+  cat /tmp/nexa-window.xml >&2 || true
+  adb logcat -d -t 400 | tail -n 160 >&2
+  return 1
+}
+for cycle in 1 2; do
+  adb shell am force-stop com.nexa.machine || true
+  launch_and_capture_ui
+  if [ "$cycle" -eq 1 ]; then
+    # Instrumentation may already have produced a checkpoint,
+    # so accept either a clean first boot or a recovered startup.
+    if ! wait_for_status 'Ready'; then
+      wait_for_status 'Workspace restored'
+    fi
+  else
+    wait_for_status 'Workspace restored'
+  fi
+  adb shell input keyevent KEYCODE_HOME
+  sleep 3
+  adb shell run-as com.nexa.machine test -s files/nexa/snapshot/disks/manifest.txt
+  adb shell am force-stop com.nexa.machine
+done
+launch_and_capture_ui
+wait_for_status 'Workspace restored'
