@@ -14,7 +14,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 
 ### 2. Desktop matrix
 - [ ] Linux: configure/build with Qt Widgets required; CTest; two GUI launch/termination smoke attempts under a virtual display; staged install; package archive contents.
-- [ ] Windows: configure/build with Qt; CTest; deploy Qt runtime; two GUI launch/termination attempts; staged install; ZIP content checks.
+- [ ] Windows: configure/build with Qt; CTest; deploy Qt runtime; two GUI launch/termination attempts; staged install using an absolute CMake prefix (required by Qt's `qt.conf` deployment check); ZIP content checks.
 - [ ] macOS: configure/build with Qt; CTest; two GUI launch/termination attempts; staged install; package archive checks.
 - [ ] Verify the staged CLI and GUI are executable/launchable, not merely present in the archive.
 
