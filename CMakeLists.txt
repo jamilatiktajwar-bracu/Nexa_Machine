@@ -150,6 +150,10 @@ if(NEXA_BUILD_GUI)
    if(NOT NEXA_QT_XCB_PLUGIN)
     message(FATAL_ERROR "Qt6 xcb platform plugin (libqxcb.so) was not found; cannot create a runnable Linux GUI package")
    endif()
+   if(NOT _nexa_qt_libdir)
+    get_filename_component(_nexa_qt_plugin_platform_dir "${NEXA_QT_XCB_PLUGIN}" DIRECTORY)
+    get_filename_component(_nexa_qt_libdir "${_nexa_qt_plugin_platform_dir}/../../.." ABSOLUTE)
+   endif()
 
    configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/nexa_gui-launcher.sh.in"
@@ -167,6 +171,7 @@ if(NEXA_BUILD_GUI)
 set(_nexa_prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
 set(_nexa_gui "${_nexa_prefix}/@NEXA_GUI_LIBEXEC_DIR@/nexa_gui")
 set(_nexa_qt_bundle "${_nexa_prefix}/@NEXA_QT_BUNDLE_INSTALL_DIR@")
+set(_nexa_qt_source_dir "@_nexa_qt_libdir@")
 set(_nexa_xcb_plugin "@NEXA_QT_XCB_PLUGIN@")
 if(NOT EXISTS "${_nexa_gui}" OR NOT EXISTS "${_nexa_xcb_plugin}")
  message(FATAL_ERROR "Nexa Linux Qt deployment input is missing")
@@ -176,6 +181,7 @@ file(COPY "${_nexa_xcb_plugin}" DESTINATION "${_nexa_qt_bundle}/plugins/platform
 file(GET_RUNTIME_DEPENDENCIES
  EXECUTABLES "${_nexa_gui}"
  LIBRARIES "${_nexa_xcb_plugin}"
+ DIRECTORIES "${_nexa_qt_source_dir}"
  RESOLVED_DEPENDENCIES_VAR _nexa_qt_resolved
  UNRESOLVED_DEPENDENCIES_VAR _nexa_qt_unresolved
  CONFLICTING_DEPENDENCIES_PREFIX _nexa_qt_conflicts
