@@ -91,6 +91,7 @@ inline std::vector<std::filesystem::path> readJournalLinks(
     if (!links) throw std::runtime_error("Cannot read coordinated snapshot journal links");
     std::string raw;
     while (std::getline(links, raw)) {
+        if (!raw.empty() && raw.back() == '\r') raw.pop_back();
         if (raw.empty()) continue;
         std::string pathText = raw;
         if (raw.front() == '"') {
