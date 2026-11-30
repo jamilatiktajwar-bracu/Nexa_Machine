@@ -71,10 +71,18 @@ inline int runChildProcess(const std::filesystem::path& executable,
         return -static_cast<int>(GetLastError());
     }
     CloseHandle(process.hThread);
-    const DWORD waitResult = WaitForSingleObject(process.hProcess, INFINITE);
+    // Child-process recovery tests must not be able to hang a CI worker.
+    constexpr DWORD ChildProcessTimeoutMs = 120'000;
+    const DWORD waitResult = WaitForSingleObject(process.hProcess, ChildProcessTimeoutMs);
+    if (waitResult != WAIT_OBJECT_0) {
+        const DWORD failure = waitResult == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError();
+        (void)TerminateProcess(process.hProcess, failure);
+        (void)WaitForSingleObject(process.hProcess, 5'000);
+        CloseHandle(process.hProcess);
+        return -static_cast<int>(failure);
+    }
     DWORD exitCode = static_cast<DWORD>(-1);
-    const BOOL readExitCode = waitResult == WAIT_OBJECT_0 &&
-                              GetExitCodeProcess(process.hProcess, &exitCode);
+    const BOOL readExitCode = GetExitCodeProcess(process.hProcess, &exitCode);
     CloseHandle(process.hProcess);
     return readExitCode ? static_cast<int>(exitCode) : -1;
 #else
