@@ -30,6 +30,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Crash-consistency boundary: C API/mobile snapshot saves publish an immutable generation and atomic manifest commit point; restore uses a coordinated transaction journal and subprocess crash/restart tests; the Qt GUI bundle path still uses in-process rollback only. Keep those guarantees distinct. Power-loss durability is not claimed unless tested with durable writes and an appropriate test harness.
 - [ ] Repeated save/restore cycles; the desktop CI matrix now repeats the snapshot journal and C API crash-recovery tests three times per OS. Review the run result and test logs before marking this passed.
 - [ ] Snapshot journal validation rejects target/backup aliasing, duplicate target or backup paths, journal-control and sidecar collisions, stale rollback staging files, and verifies complete sidecar mappings before changing disk files. Relative-path recovery must remain stable across working-directory changes.
+- [ ] Direct single-disk journal recovery rejects missing/corrupt rollback images without changing target bytes, preserves the journal and backup for repair, and succeeds on retry after restoring the backup.
 - [ ] A durable VM commit marker must never be accepted alongside a PREPARED disk coordinator; C API restart recovery must reject that contradiction without changing disk images or deleting rollback material.
 
 ### 5. Release artifacts
