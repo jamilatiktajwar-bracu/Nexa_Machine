@@ -334,6 +334,11 @@ inline std::vector<JournalEntry> prepareGroup(
     }
     if (std::filesystem::exists(coordinatorPath) || std::filesystem::exists(linksFile))
         throw std::runtime_error("An earlier snapshot transaction still requires recovery");
+    for (const auto& sidecar : sidecars) {
+        if (std::filesystem::exists(sidecar) ||
+            std::filesystem::exists(std::filesystem::path(sidecar.string() + ".tmp")))
+            throw std::runtime_error("An earlier disk journal link still requires recovery: " + sidecar.string());
+    }
     for (const auto& entry : entries) {
         if (uniqueSidecars.contains(entry.target) || uniqueSidecars.contains(entry.backup) ||
             sidecarTemps.contains(entry.target) || sidecarTemps.contains(entry.backup))
