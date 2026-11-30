@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <set>
 #ifdef _WIN32
 #include <io.h>
 #include <fcntl.h>
@@ -24,6 +25,61 @@ struct JournalEntry {
     std::uint64_t checksum{};
 };
 enum class JournalPhase { Prepared, Committed };
+
+inline std::filesystem::path normalizeJournalPath(const std::filesystem::path& input) {
+    if (input.empty()) throw std::runtime_error("Snapshot journal path is empty");
+    std::error_code ec;
+    auto normalized = std::filesystem::weakly_canonical(input, ec);
+    if (ec) {
+        ec.clear();
+        normalized = std::filesystem::absolute(input, ec);
+        if (ec) throw std::runtime_error("Cannot normalize snapshot journal path: " + input.string());
+    }
+    return normalized.lexically_normal();
+}
+inline void validateJournalEntries(std::vector<JournalEntry>& entries) {
+    if (entries.size() > 1024) throw std::runtime_error("Snapshot journal contains too many entries");
+    std::set<std::filesystem::path> targets;
+    std::set<std::filesystem::path> backups;
+    for (auto& entry : entries) {
+        entry.target = normalizeJournalPath(entry.target);
+        entry.backup = normalizeJournalPath(entry.backup);
+        if (entry.target == entry.backup)
+            throw std::runtime_error("Snapshot journal target and backup must be different files");
+        if (!targets.insert(entry.target).second)
+            throw std::runtime_error("Snapshot journal contains a duplicate target path");
+        if (!backups.insert(entry.backup).second)
+            throw std::runtime_error("Snapshot journal contains a duplicate backup path");
+    }
+    for (const auto& target : targets)
+        if (backups.contains(target))
+            throw std::runtime_error("Snapshot journal target overlaps another rollback backup");
+}
+inline std::filesystem::path journalSidecar(const std::filesystem::path& target) {
+    return normalizeJournalPath(std::filesystem::path(target.string() + ".nexa-journal"));
+}
+inline std::vector<std::filesystem::path> readJournalLinks(
+    const std::filesystem::path& coordinator, const std::vector<JournalEntry>& entries) {
+    const auto linksFile = std::filesystem::path(normalizeJournalPath(coordinator).string() + ".links");
+    if (!std::filesystem::exists(linksFile)) return {};
+    std::set<std::filesystem::path> expected;
+    for (const auto& entry : entries) expected.insert(journalSidecar(entry.target));
+    if (expected.size() != entries.size())
+        throw std::runtime_error("Snapshot journal has ambiguous sidecar targets");
+    std::set<std::filesystem::path> actual;
+    std::ifstream links(linksFile);
+    if (!links) throw std::runtime_error("Cannot read coordinated snapshot journal links");
+    std::string raw;
+    while (links >> std::quoted(raw)) {
+        if (raw.empty()) throw std::runtime_error("Snapshot journal contains an empty sidecar path");
+        if (!actual.insert(normalizeJournalPath(raw)).second)
+            throw std::runtime_error("Snapshot journal contains a duplicate sidecar path");
+    }
+    if (!links.eof()) throw std::runtime_error("Malformed coordinated snapshot journal links");
+    if (actual != expected)
+        throw std::runtime_error("Snapshot journal sidecars do not match transaction targets");
+    return {actual.begin(), actual.end()};
+}
 
 inline std::uint64_t checksum(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -65,14 +121,17 @@ inline void syncDirectory(const std::filesystem::path& directory) {
 }
 inline void writeJournal(const std::filesystem::path& journal, JournalPhase phase,
                          const std::vector<JournalEntry>& entries) {
-    const auto temp = std::filesystem::path(journal.string() + ".tmp");
+    auto normalizedEntries = entries;
+    validateJournalEntries(normalizedEntries);
+    const auto journalPath = normalizeJournalPath(journal);
+    const auto temp = std::filesystem::path(journalPath.string() + ".tmp");
     {
         std::ofstream out(temp, std::ios::trunc);
         if (!out) throw std::runtime_error("Cannot create snapshot transaction journal");
         out << "NEXA_SNAPSHOT_JOURNAL 1\n"
             << (phase == JournalPhase::Prepared ? "PREPARED" : "COMMITTED") << '\n'
-            << entries.size() << '\n';
-        for (const auto& e : entries)
+            << normalizedEntries.size() << '\n';
+        for (const auto& e : normalizedEntries)
             out << std::quoted(e.target.string()) << ' '
                 << std::quoted(e.backup.string()) << ' ' << e.size << ' ' << e.checksum << '\n';
         out.flush();
@@ -80,18 +139,19 @@ inline void writeJournal(const std::filesystem::path& journal, JournalPhase phas
     }
     syncFile(temp);
 #ifdef _WIN32
-    if (!MoveFileExW(temp.c_str(), journal.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    if (!MoveFileExW(temp.c_str(), journalPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         throw std::runtime_error("Cannot atomically publish snapshot transaction journal");
 #else
     std::error_code ec;
-    std::filesystem::rename(temp, journal, ec);
+    std::filesystem::rename(temp, journalPath, ec);
     if (ec) throw std::runtime_error("Cannot publish snapshot transaction journal: " + ec.message());
-    syncDirectory(journal.parent_path());
+    syncDirectory(journalPath.parent_path());
 #endif
 }
 inline std::vector<JournalEntry> readJournal(const std::filesystem::path& journal,
                                              JournalPhase& phase) {
-    std::ifstream in(journal);
+    const auto journalPath = normalizeJournalPath(journal);
+    std::ifstream in(journalPath);
     std::string magic, state;
     unsigned version = 0;
     std::size_t count = 0;
@@ -99,7 +159,6 @@ inline std::vector<JournalEntry> readJournal(const std::filesystem::path& journa
     if (!in || magic != "NEXA_SNAPSHOT_JOURNAL" || version != 1 ||
         (state != "PREPARED" && state != "COMMITTED") || count > 1024)
         throw std::runtime_error("Invalid snapshot transaction journal");
-    phase = state == "PREPARED" ? JournalPhase::Prepared : JournalPhase::Committed;
     std::vector<JournalEntry> entries;
     entries.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
@@ -108,22 +167,28 @@ inline std::vector<JournalEntry> readJournal(const std::filesystem::path& journa
         in >> std::quoted(target) >> std::quoted(backup) >> e.size >> e.checksum;
         if (!in || target.empty() || backup.empty())
             throw std::runtime_error("Invalid snapshot transaction journal entry");
-        e.target = target; e.backup = backup;
+        e.target = target;
+        e.backup = backup;
         entries.push_back(std::move(e));
     }
     std::string extra;
     if (in >> extra) throw std::runtime_error("Unexpected trailing snapshot journal data");
+    validateJournalEntries(entries);
+    phase = state == "PREPARED" ? JournalPhase::Prepared : JournalPhase::Committed;
     return entries;
 }
 inline void recoverCoordinator(const std::filesystem::path& journal) {
-    if (!std::filesystem::exists(journal)) return;
+    const auto journalPath = normalizeJournalPath(journal);
+    if (!std::filesystem::exists(journalPath)) return;
     JournalPhase phase{};
-    const auto entries = readJournal(journal, phase);
+    const auto entries = readJournal(journalPath, phase);
+    // Validate the complete sidecar set before touching any target or backup.
+    const auto sidecars = readJournalLinks(journalPath, entries);
     if (phase == JournalPhase::Prepared) {
         for (const auto& e : entries) {
-            if (!std::filesystem::exists(e.backup) ||
-                std::filesystem::file_size(e.backup) != e.size ||
-                checksum(e.backup) != e.checksum)
+            std::error_code sizeError;
+            const auto backupSize = std::filesystem::file_size(e.backup, sizeError);
+            if (sizeError || backupSize != e.size || checksum(e.backup) != e.checksum)
                 throw std::runtime_error("Snapshot rollback backup is missing or corrupt: " + e.backup.string());
         }
         for (const auto& e : entries) {
@@ -135,142 +200,177 @@ inline void recoverCoordinator(const std::filesystem::path& journal) {
         // Persist the completed rollback decision before deleting any backup.
         // If cleanup itself is interrupted, the next recovery must finish
         // cleanup rather than requiring backups already removed by this pass.
-        writeJournal(journal, JournalPhase::Committed, entries);
+        writeJournal(journalPath, JournalPhase::Committed, entries);
     }
-    const auto linksFile = std::filesystem::path(journal.string() + ".links");
-    if (std::filesystem::exists(linksFile)) {
-        std::ifstream links(linksFile);
-        std::string sidecar;
-        while (std::getline(links, sidecar)) {
-            if (!sidecar.empty()) {
-                std::filesystem::remove(sidecar);
-                syncDirectory(std::filesystem::path(sidecar).parent_path());
-            }
-        }
+    for (const auto& sidecar : sidecars) {
+        std::filesystem::remove(sidecar);
+        syncDirectory(sidecar.parent_path());
     }
     for (const auto& e : entries) {
         std::filesystem::remove(e.backup);
         syncDirectory(e.backup.parent_path());
     }
-    std::filesystem::remove(journal);
+    const auto linksFile = std::filesystem::path(journalPath.string() + ".links");
+    std::filesystem::remove(journalPath);
     std::filesystem::remove(linksFile);
-    syncDirectory(journal.parent_path());
+    syncDirectory(journalPath.parent_path());
 }
 inline void writeJournalLink(const std::filesystem::path& sidecar,
                              const std::filesystem::path& coordinator) {
-    const auto temp = std::filesystem::path(sidecar.string() + ".tmp");
+    const auto sidecarPath = normalizeJournalPath(sidecar);
+    const auto coordinatorPath = normalizeJournalPath(coordinator);
+    const auto temp = std::filesystem::path(sidecarPath.string() + ".tmp");
     {
         std::ofstream out(temp, std::ios::trunc);
         if (!out) throw std::runtime_error("Cannot create snapshot journal link");
-        out << "NEXA_SNAPSHOT_LINK 1\n" << std::quoted(coordinator.string()) << '\n';
+        out << "NEXA_SNAPSHOT_LINK 1\n" << std::quoted(coordinatorPath.string()) << '\n';
         out.flush();
         if (!out) throw std::runtime_error("Failed writing snapshot journal link");
     }
     syncFile(temp);
 #ifdef _WIN32
-    if (!MoveFileExW(temp.c_str(), sidecar.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    if (!MoveFileExW(temp.c_str(), sidecarPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         throw std::runtime_error("Cannot publish snapshot journal link");
 #else
     std::error_code ec;
-    std::filesystem::rename(temp, sidecar, ec);
+    std::filesystem::rename(temp, sidecarPath, ec);
     if (ec) throw std::runtime_error("Cannot publish snapshot journal link: " + ec.message());
-    syncDirectory(sidecar.parent_path());
+    syncDirectory(sidecarPath.parent_path());
 #endif
 }
 inline void recover(const std::filesystem::path& journal) {
-    if (!std::filesystem::exists(journal)) return;
-    std::ifstream in(journal);
+    const auto journalPath = normalizeJournalPath(journal);
+    if (!std::filesystem::exists(journalPath)) return;
+    std::ifstream in(journalPath);
     std::string magic;
     in >> magic;
     if (magic == "NEXA_SNAPSHOT_LINK") {
         unsigned version = 0;
         std::string coordinator;
         in >> version >> std::quoted(coordinator);
-        if (!in || version != 1 || coordinator.empty())
+        std::string extra;
+        if (!in || version != 1 || coordinator.empty() || (in >> extra))
             throw std::runtime_error("Invalid snapshot journal link");
-        recoverCoordinator(coordinator);
+        recoverCoordinator(normalizeJournalPath(coordinator));
         return;
     }
-    recoverCoordinator(journal);
+    recoverCoordinator(journalPath);
 }
 inline std::vector<JournalEntry> prepareGroup(
     const std::filesystem::path& coordinator,
     const std::vector<std::pair<std::filesystem::path,
                                 std::pair<std::filesystem::path, std::filesystem::path>>>& files) {
+    const auto coordinatorPath = normalizeJournalPath(coordinator);
+    const auto linksFile = std::filesystem::path(coordinatorPath.string() + ".links");
     std::vector<JournalEntry> entries;
     std::vector<std::filesystem::path> sidecars;
     entries.reserve(files.size());
+    sidecars.reserve(files.size());
+
+    // Complete path/alias validation before creating or overwriting rollback files.
     for (const auto& item : files) {
-        const auto& sidecar = item.first;
-        const auto& target = item.second.first;
-        const auto& backup = item.second.second;
-        if (!std::filesystem::exists(target))
-            throw std::runtime_error("Snapshot transaction target is missing: " + target.string());
-        std::filesystem::copy_file(target, backup, std::filesystem::copy_options::overwrite_existing);
-        syncFile(backup);
-        syncDirectory(backup.parent_path());
-        entries.push_back({target, backup, std::filesystem::file_size(backup), checksum(backup)});
+        JournalEntry entry;
+        entry.target = normalizeJournalPath(item.second.first);
+        entry.backup = normalizeJournalPath(item.second.second);
+        const auto sidecar = normalizeJournalPath(item.first);
+        if (sidecar != journalSidecar(entry.target))
+            throw std::runtime_error("Snapshot journal sidecar does not match its disk target");
+        entries.push_back(std::move(entry));
         sidecars.push_back(sidecar);
     }
-    const auto linksFile = std::filesystem::path(coordinator.string() + ".links");
+    validateJournalEntries(entries);
+    std::set<std::filesystem::path> uniqueSidecars(sidecars.begin(), sidecars.end());
+    if (uniqueSidecars.size() != sidecars.size())
+        throw std::runtime_error("Snapshot transaction contains duplicate journal sidecars");
+    if (coordinatorPath == linksFile)
+        throw std::runtime_error("Snapshot coordinator path collides with its link list");
+    for (const auto& entry : entries) {
+        if (entry.target == coordinatorPath || entry.backup == coordinatorPath ||
+            entry.target == linksFile || entry.backup == linksFile)
+            throw std::runtime_error("Snapshot coordinator overlaps a transaction file");
+        if (uniqueSidecars.contains(entry.target) || uniqueSidecars.contains(entry.backup) ||
+            uniqueSidecars.contains(coordinatorPath) || uniqueSidecars.contains(linksFile))
+            throw std::runtime_error("Snapshot journal sidecar overlaps a transaction file");
+        if (!std::filesystem::exists(entry.target))
+            throw std::runtime_error("Snapshot transaction target is missing: " + entry.target.string());
+    }
+
+    for (auto& entry : entries) {
+        std::filesystem::copy_file(entry.target, entry.backup,
+            std::filesystem::copy_options::overwrite_existing);
+        syncFile(entry.backup);
+        syncDirectory(entry.backup.parent_path());
+        entry.size = std::filesystem::file_size(entry.backup);
+        entry.checksum = checksum(entry.backup);
+    }
+
     {
         std::ofstream links(linksFile, std::ios::trunc);
         if (!links) throw std::runtime_error("Cannot create coordinated journal link list");
-        for (const auto& sidecar : sidecars) links << sidecar.string() << '\n';
+        for (const auto& sidecar : sidecars) links << std::quoted(sidecar.string()) << '\n';
         links.flush();
         if (!links) throw std::runtime_error("Failed writing coordinated journal link list");
     }
     syncFile(linksFile);
     syncDirectory(linksFile.parent_path());
-    writeJournal(coordinator, JournalPhase::Prepared, entries);
-    for (const auto& sidecar : sidecars) writeJournalLink(sidecar, coordinator);
+    writeJournal(coordinatorPath, JournalPhase::Prepared, entries);
+    for (const auto& sidecar : sidecars) writeJournalLink(sidecar, coordinatorPath);
     return entries;
 }
 inline void commitGroup(const std::filesystem::path& coordinator) {
-    if (!std::filesystem::exists(coordinator)) return;
+    const auto coordinatorPath = normalizeJournalPath(coordinator);
+    if (!std::filesystem::exists(coordinatorPath)) return;
     JournalPhase phase{};
-    const auto entries = readJournal(coordinator, phase);
-    writeJournal(coordinator, JournalPhase::Committed, entries);
+    const auto entries = readJournal(coordinatorPath, phase);
+    const auto sidecars = readJournalLinks(coordinatorPath, entries);
+    writeJournal(coordinatorPath, JournalPhase::Committed, entries);
     for (const auto& e : entries) {
         std::filesystem::remove(e.backup);
         syncDirectory(e.backup.parent_path());
     }
-    const auto linksFile = std::filesystem::path(coordinator.string() + ".links");
-    if (std::filesystem::exists(linksFile)) {
-        std::ifstream links(linksFile);
-        std::string sidecar;
-        while (std::getline(links, sidecar)) if (!sidecar.empty()) {
-            std::filesystem::remove(sidecar);
-            syncDirectory(std::filesystem::path(sidecar).parent_path());
-        }
+    for (const auto& sidecar : sidecars) {
+        std::filesystem::remove(sidecar);
+        syncDirectory(sidecar.parent_path());
     }
     // Keep the durable COMMITTED coordinator until the caller has also
     // published its VM commit marker and removed the rollback directory.
-    syncDirectory(coordinator.parent_path());
+    syncDirectory(coordinatorPath.parent_path());
 }
 inline std::vector<JournalEntry> prepare(const std::filesystem::path& journal,
     const std::vector<std::pair<std::filesystem::path, std::filesystem::path>>& files) {
     std::vector<JournalEntry> entries;
     entries.reserve(files.size());
     for (const auto& [target, backup] : files) {
-        if (!std::filesystem::exists(target))
-            throw std::runtime_error("Snapshot transaction target is missing: " + target.string());
-        std::filesystem::copy_file(target, backup, std::filesystem::copy_options::overwrite_existing);
-        syncFile(backup);
-        syncDirectory(backup.parent_path());
-        entries.push_back({target, backup, std::filesystem::file_size(backup), checksum(backup)});
+        JournalEntry entry;
+        entry.target = normalizeJournalPath(target);
+        entry.backup = normalizeJournalPath(backup);
+        entries.push_back(std::move(entry));
+    }
+    validateJournalEntries(entries);
+    for (auto& entry : entries) {
+        if (!std::filesystem::exists(entry.target))
+            throw std::runtime_error("Snapshot transaction target is missing: " + entry.target.string());
+        std::filesystem::copy_file(entry.target, entry.backup,
+            std::filesystem::copy_options::overwrite_existing);
+        syncFile(entry.backup);
+        syncDirectory(entry.backup.parent_path());
+        entry.size = std::filesystem::file_size(entry.backup);
+        entry.checksum = checksum(entry.backup);
     }
     writeJournal(journal, JournalPhase::Prepared, entries);
     return entries;
 }
 inline void commit(const std::filesystem::path& journal,
                    const std::vector<JournalEntry>& entries) {
-    writeJournal(journal, JournalPhase::Committed, entries);
-    for (const auto& e : entries) {
+    auto normalizedEntries = entries;
+    validateJournalEntries(normalizedEntries);
+    writeJournal(journal, JournalPhase::Committed, normalizedEntries);
+    for (const auto& e : normalizedEntries) {
         std::filesystem::remove(e.backup);
         syncDirectory(e.backup.parent_path());
     }
-    std::filesystem::remove(journal);
-    syncDirectory(journal.parent_path());
+    const auto journalPath = normalizeJournalPath(journal);
+    std::filesystem::remove(journalPath);
+    syncDirectory(journalPath.parent_path());
 }
 } // namespace nexa::snapshot
