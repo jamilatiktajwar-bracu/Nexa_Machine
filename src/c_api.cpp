@@ -30,9 +30,9 @@ int snapshotSaveFailpoint = 0;
 
 [[noreturn]] void terminateSnapshotProcess(unsigned int exitCode) noexcept {
 #ifdef _WIN32
-    // TerminateProcess bypasses CRT teardown and preserves the requested code,
-    // giving Windows the same abrupt-crash semantics as POSIX _Exit.
-    (void)::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(exitCode));
+    // ExitProcess bypasses C/C++ exit handlers and returns the exact status
+    // code while terminating immediately at the Win32 process boundary.
+    ::ExitProcess(static_cast<UINT>(exitCode));
 #else
     std::_Exit(static_cast<int>(exitCode));
 #endif
