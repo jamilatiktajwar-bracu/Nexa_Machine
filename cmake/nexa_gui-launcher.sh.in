@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+_nexa_bin_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+_nexa_prefix="$(CDPATH= cd -- "$_nexa_bin_dir/.." && pwd)"
+_nexa_qt_bundle="$_nexa_prefix/@NEXA_QT_BUNDLE_INSTALL_DIR@"
+
+if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+  LD_LIBRARY_PATH="$_nexa_qt_bundle:$LD_LIBRARY_PATH"
+else
+  LD_LIBRARY_PATH="$_nexa_qt_bundle"
+fi
+export LD_LIBRARY_PATH
+export QT_PLUGIN_PATH="$_nexa_qt_bundle/plugins"
+export QT_QPA_PLATFORM_PLUGIN_PATH="$_nexa_qt_bundle/plugins/platforms"
+
+exec "$_nexa_prefix/@NEXA_GUI_LIBEXEC_DIR@/nexa_gui" "$@"
