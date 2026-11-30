@@ -98,6 +98,14 @@ int main() {
     std::getline(records, header);
     std::getline(records, vmRecord);
     std::getline(records, diskRecord);
+    // Text manifests may use CRLF on Windows; normalize line endings before
+    // validating individual records while leaving the serialized fixture intact.
+    const auto stripCarriageReturn = [](std::string& line) {
+        if (!line.empty() && line.back() == '\\r') line.pop_back();
+    };
+    stripCarriageReturn(header);
+    stripCarriageReturn(vmRecord);
+    stripCarriageReturn(diskRecord);
     if (header != "NEXA_BUNDLE 2" ||
         vmRecord.rfind("VM ", 0) != 0 ||
         diskRecord.rfind("DISK 0 ", 0) != 0)
