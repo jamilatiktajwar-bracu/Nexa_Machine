@@ -1,19 +1,10 @@
 # Changelog
 
 ## [Unreleased] — Cross-platform recovery and CI hardening
-- Make the Android emulator lifecycle smoke prove a fresh successful `ON_STOP` snapshot commit using its log marker and the supported `NEXA_BUNDLE 1` or `NEXA_BUNDLE 2` manifest; the log marker prevents a stale legacy manifest from passing.
-- Verify staged and extracted Linux TGZ packages by launching the bundled GUI under Xvfb, not only checking that the executable is present.
+- Remove duplicate mobile/signing job declarations from the CI workflow and standardize iOS PKCS#12 secret names across CI and release workflows.
 - Bundle the Linux Qt GUI with app-local Qt6 Widgets/Gui/Core libraries and the xcb platform plugin; launch through an app-relative wrapper without rewriting distro plugin RPATHs.
-- Commit the Android VM+disk snapshot synchronously from the `ON_STOP` lifecycle callback (offloading disk work to `Dispatchers.IO` while awaiting completion) so the process cannot be frozen before the durable manifest is published.
-- Reject VM-state saves during active privileged host syscall callbacks or pending instruction retries; the callback continuation is not part of a portable snapshot.
-- Introduced `NEXAST05` VM snapshots for queued keyboard input, graphics cursor/color, breakpoints, watchpoints, interrupt vectors/stack, privilege mode, and instruction retry metadata; retained `NEXAST04` and `NEXAST03` read compatibility.
-- Added VM-state round-trip tests for keyboard, graphics, interrupt return, breakpoint/watchpoint state, and the `NEXAST04` compatibility defaults; updated the `NEXAST03` fixture to strip the complete v5 extension.
-- Added C API manifest-security regression coverage for path traversal and duplicate device IDs; failed restores must preserve current RAM and disk bytes before a valid retry succeeds.
-- Extended running-session restore/recovery tests to verify attached disk sectors remain unchanged along with VM RAM and lifecycle state.
-- Extended VM state to preserve console output in `NEXAST04`, retaining `NEXAST03` read compatibility with a legacy-format regression fixture.
-- Added a restore/recovery preflight that rejects operations on running sessions before any VM or disk mutation, with a dedicated CTest preserving live RAM and lifecycle state.
-- Hardened snapshot-generation pruning across macOS canonical-path aliases while closing directory enumeration before deleting obsolete generations.
-- Changed Android emulator launcher smoke to start the Activity asynchronously and verify UI visibility with a longer bounded poll, avoiding false failures on cold emulator starts.
+- Verify staged and extracted Linux TGZ packages by launching the bundled GUI under Xvfb, not only checking that the executable is present.
+- Make the Android emulator lifecycle smoke prove a fresh successful `ON_STOP` snapshot commit using its log marker and the supported `NEXA_BUNDLE 1` or `NEXA_BUNDLE 2` manifest; the log marker prevents a stale legacy manifest from passing.
 - Corrected C API snapshot recovery diagnostics so successful bundle restores report `RESTORED`, while handled validation/apply failures report `RESTORE_FAILED` with the failure reason and recommended action.
 - Added regression assertions for recovery phase, affected snapshot path, failure reason, and actionable guidance at both injected restore rollback boundaries.
 - Made Windows durable journal flush use the wide-character `_wopen` API and added a Unicode-path regression check.
