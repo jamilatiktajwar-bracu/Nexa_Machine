@@ -139,6 +139,23 @@ int main() {
     assert(rejectedInvalidDebugState);
     assertSentinelPreserved();
 
+    writeSentinel();
+    nexa::VM staleInterruptState(1024);
+    staleInterruptState.loadProgram({
+        {nexa::Opcode::Halt, 0},
+        {nexa::Opcode::Halt, 0}
+    });
+    staleInterruptState.setInterruptVector(3, 1);
+    staleInterruptState.loadProgram({{nexa::Opcode::Halt, 0}});
+    bool rejectedStaleInterrupt = false;
+    try {
+        staleInterruptState.saveState(savePreflightPath.string());
+    } catch (const std::runtime_error&) {
+        rejectedStaleInterrupt = true;
+    }
+    assert(rejectedStaleInterrupt);
+    assertSentinelPreserved();
+
     // Reject oversized keyboard queues before allocating and leave live state untouched.
     const auto oversizedKeyboardPath = std::filesystem::temp_directory_path() / "nexa-state-v5-oversized-keyboard.vm";
     std::filesystem::copy_file(inputPath, oversizedKeyboardPath,
