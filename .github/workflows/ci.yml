@@ -30,7 +30,9 @@ jobs:
         run: bash tests/gradle_retry_helper_tests.sh
       - name: Test uploaded-artifact verifier
         if: runner.os == 'Linux'
-        run: python3 tests/verify_uploaded_artifacts_tests.py
+        run: |
+          python3 tests/verify_uploaded_artifacts_tests.py
+          python3 tests/verify_signed_artifacts_tests.py
       - name: Install Qt6 (Linux)
         if: runner.os == 'Linux'
         run: sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | xargs -r sudo rm -f; sudo apt-get update; sudo apt-get install -y qt6-base-dev xvfb libssl-dev
@@ -630,7 +632,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/release/ios"
           ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE_PATH" "$GITHUB_WORKSPACE/release/ios/NexaMachine.xcarchive.zip"
           cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
-          (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
+          (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip ios-signature.txt > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
       - name: Upload signed iOS archive
         uses: actions/upload-artifact@v7
         with:
@@ -644,4 +646,24 @@ jobs:
           if [ -n "${NEXA_IOS_KEYCHAIN_PATH:-}" ]; then
             security delete-keychain "$NEXA_IOS_KEYCHAIN_PATH" || true
           fi
+
+  signed-artifact-integrity:
+    name: Verify downloaded signed mobile artifacts
+    needs: [android-signed-release, ios-signed-archive]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile && needs.android-signed-release.result == 'success' && needs.ios-signed-archive.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Download signed Android APK and AAB
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-android-signed-apk-aab
+          path: artifacts/android
+      - name: Download signed iOS archive and signature evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-ios-signed-xcarchive
+          path: artifacts/ios
+      - name: Verify signed artifact checksums and archive structure
+        run: python3 .github/scripts/verify-signed-artifacts.py
 
