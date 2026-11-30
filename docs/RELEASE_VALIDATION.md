@@ -13,7 +13,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Confirm no desktop-only dependency is pulled into the core target.
 
 ### 2. Desktop matrix
-- [ ] Linux: configure/build with Qt Widgets required; CTest; two GUI launch/termination smoke attempts under a virtual display; staged install; package archive contents.
+- [ ] Linux: configure/build with Qt Widgets required; CTest; two GUI launch/termination smoke attempts under a virtual display; staged and extracted TGZ launches; verify app-local Qt6 Widgets/Gui/Core and xcb platform plugin. Host X11/xcb, graphics, ICU, fontconfig/freetype, and libc dependencies remain prerequisites.
 - [ ] Windows: configure/build with Qt; CTest; deploy Qt runtime; two GUI launch/termination attempts; staged install; ZIP content checks.
 - [ ] macOS: configure/build with Qt; CTest; two GUI launch/termination attempts; staged install; package archive checks.
 - [ ] Verify the staged CLI and GUI are executable/launchable, not merely present in the archive.
