@@ -319,37 +319,63 @@ inline std::vector<JournalEntry> prepareGroup(
         coordinatorPath == std::filesystem::path(linksFile.string() + ".tmp"))
         throw std::runtime_error("Snapshot coordinator path collides with its link list");
     validateJournalControlPaths(coordinatorPath, entries);
+    std::set<std::filesystem::path> sidecarTemps;
+    for (const auto& sidecar : sidecars) {
+        const auto temp = normalizeJournalPath(std::filesystem::path(sidecar.string() + ".tmp"));
+        if (!sidecarTemps.insert(temp).second || uniqueSidecars.contains(temp))
+            throw std::runtime_error("Snapshot transaction contains colliding journal sidecar temp files");
+        if (sidecar == coordinatorPath || sidecar == linksFile || sidecar == std::filesystem::path(coordinatorPath.string() + ".tmp") ||
+            temp == coordinatorPath || temp == linksFile ||
+            temp == std::filesystem::path(coordinatorPath.string() + ".tmp") ||
+            temp == std::filesystem::path(linksFile.string() + ".tmp"))
+            throw std::runtime_error("Snapshot journal sidecar overlaps a journal control file");
+    }
     for (const auto& entry : entries) {
-        if (entry.target == coordinatorPath || entry.backup == coordinatorPath ||
-            entry.target == linksFile || entry.backup == linksFile)
-            throw std::runtime_error("Snapshot coordinator overlaps a transaction file");
         if (uniqueSidecars.contains(entry.target) || uniqueSidecars.contains(entry.backup) ||
-            uniqueSidecars.contains(coordinatorPath) || uniqueSidecars.contains(linksFile))
+            sidecarTemps.contains(entry.target) || sidecarTemps.contains(entry.backup))
             throw std::runtime_error("Snapshot journal sidecar overlaps a transaction file");
         if (!std::filesystem::exists(entry.target))
             throw std::runtime_error("Snapshot transaction target is missing: " + entry.target.string());
     }
 
-    for (auto& entry : entries) {
-        std::filesystem::copy_file(entry.target, entry.backup,
-            std::filesystem::copy_options::overwrite_existing);
-        syncFile(entry.backup);
-        syncDirectory(entry.backup.parent_path());
-        entry.size = std::filesystem::file_size(entry.backup);
-        entry.checksum = checksum(entry.backup);
-    }
+    try {
+        for (auto& entry : entries) {
+            std::filesystem::copy_file(entry.target, entry.backup,
+                std::filesystem::copy_options::overwrite_existing);
+            syncFile(entry.backup);
+            syncDirectory(entry.backup.parent_path());
+            entry.size = std::filesystem::file_size(entry.backup);
+            entry.checksum = checksum(entry.backup);
+        }
 
-    {
-        std::ofstream links(linksFile, std::ios::trunc);
-        if (!links) throw std::runtime_error("Cannot create coordinated journal link list");
-        for (const auto& sidecar : sidecars) links << std::quoted(sidecar.string()) << '\n';
-        links.flush();
-        if (!links) throw std::runtime_error("Failed writing coordinated journal link list");
+        {
+            std::ofstream links(linksFile, std::ios::trunc);
+            if (!links) throw std::runtime_error("Cannot create coordinated journal link list");
+            for (const auto& sidecar : sidecars) links << std::quoted(sidecar.string()) << '\n';
+            links.flush();
+            if (!links) throw std::runtime_error("Failed writing coordinated journal link list");
+        }
+        syncFile(linksFile);
+        syncDirectory(linksFile.parent_path());
+        writeJournal(coordinatorPath, JournalPhase::Prepared, entries);
+        for (const auto& sidecar : sidecars) writeJournalLink(sidecar, coordinatorPath);
+    } catch (...) {
+        // Before the coordinator is durable, no recovery record exists. Remove
+        // only this transaction's staging files; after publication, retain all
+        // rollback material for the next process to recover.
+        if (!std::filesystem::exists(coordinatorPath)) {
+            for (const auto& entry : entries) {
+                std::error_code ignored;
+                std::filesystem::remove(entry.backup, ignored);
+            }
+            std::error_code ignored;
+            std::filesystem::remove(linksFile, ignored);
+            std::filesystem::remove(std::filesystem::path(linksFile.string() + ".tmp"), ignored);
+            for (const auto& sidecar : sidecars)
+                std::filesystem::remove(std::filesystem::path(sidecar.string() + ".tmp"), ignored);
+        }
+        throw;
     }
-    syncFile(linksFile);
-    syncDirectory(linksFile.parent_path());
-    writeJournal(coordinatorPath, JournalPhase::Prepared, entries);
-    for (const auto& sidecar : sidecars) writeJournalLink(sidecar, coordinatorPath);
     return entries;
 }
 inline void commitGroup(const std::filesystem::path& coordinator) {
