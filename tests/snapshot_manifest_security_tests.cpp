@@ -98,6 +98,10 @@ int main() {
     std::getline(records, header);
     std::getline(records, vmRecord);
     std::getline(records, diskRecord);
+    if (header.find('\r') != std::string::npos ||
+        vmRecord.find('\r') != std::string::npos ||
+        diskRecord.find('\r') != std::string::npos)
+        return fail("snapshot manifest must use canonical LF line endings");
     if (header != "NEXA_BUNDLE 2" ||
         vmRecord.rfind("VM ", 0) != 0 ||
         diskRecord.rfind("DISK 0 ", 0) != 0)
