@@ -65,7 +65,7 @@ if(!committedStillExists||orphanStillExists){
 {std::size_t generations=0;for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::path(bundleDir)/"generations"))if(entry.is_directory())++generations;
  if(generations!=2){std::cerr<<"expected two retained generations, found "<<generations<<"\\n";return 27;}}std::cerr<<"[CAPI] generation retention checks complete\\n";
 std::cerr<<"[CAPI] failpoint2 disk mutation begin\\n";sector.fill(0x55);assert(nexa_disk_write_sector(c,guestId,1,sector.data())==0);assert(nexa_disk_flush(c,guestId)==0);std::cerr<<"[CAPI] failpoint2 disk mutation complete\\n";
-std::cerr<<"[CAPI] save failpoint2 begin\\n";const int saveFailpointTwoResult=nexa_snapshot_save_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str());std::cerr<<"[CAPI] save failpoint2 result="<<saveFailpointTwoResult<<" error="<<nexa_last_error(c)<<"\\n";assert(saveFailpointTwoResult<0);nexa_snapshot_test_set_save_failpoint(0);
+std::cerr<<"[CAPI] save failpoint2 begin\\n";nexa_snapshot_test_set_save_failpoint(2);const int saveFailpointTwoResult=nexa_snapshot_save_bundle(c,guestId,vmSnapshot.c_str(),bundleDir.c_str());std::cerr<<"[CAPI] save failpoint2 result="<<saveFailpointTwoResult<<" error="<<nexa_last_error(c)<<"\\n";assert(saveFailpointTwoResult<0);nexa_snapshot_test_set_save_failpoint(0);
 {
     std::ifstream manifest(std::filesystem::path(bundleDir)/"manifest.txt");
     std::string magic,kind,vmRelative,diskRelative;
