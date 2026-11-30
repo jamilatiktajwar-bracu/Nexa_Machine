@@ -26,24 +26,13 @@ std::filesystem::path committedGeneration,orphanGeneration;
         return 21;
     }
     committedGeneration=(std::filesystem::path(bundleDir)/relative).parent_path();
-    std::error_code canonicalError;
-    const auto committedCanonical=std::filesystem::weakly_canonical(committedGeneration,canonicalError);
-    if(canonicalError) {
-        std::cerr<<"cannot canonicalize committed generation: "<<canonicalError.message()<<"\\n";
-        return 22;
-    }
+    const auto committedId=committedGeneration.filename();
     for(const auto& entry:std::filesystem::directory_iterator(std::filesystem::path(bundleDir)/"generations")) {
         if(!entry.is_directory()) continue;
-        canonicalError.clear();
-        const auto candidate=std::filesystem::weakly_canonical(entry.path(),canonicalError);
-        if(canonicalError) {
-            std::cerr<<"cannot canonicalize generation candidate "<<entry.path().string()
-                     <<": "<<canonicalError.message()<<"\\n";
-            return 23;
-        }
-        std::cerr<<"snapshot generation candidate="<<candidate.string()
-                 <<" active="<<committedCanonical.string()<<"\\n";
-        if(candidate!=committedCanonical) orphanGeneration=entry.path();
+        const auto candidateId=entry.path().filename();
+        std::cerr<<"snapshot generation candidate="<<candidateId.string()
+                 <<" active="<<committedId.string()<<"\\n";
+        if(candidateId!=committedId) orphanGeneration=entry.path();
     }
 }
 if(!std::filesystem::exists(committedGeneration)||orphanGeneration.empty()||
