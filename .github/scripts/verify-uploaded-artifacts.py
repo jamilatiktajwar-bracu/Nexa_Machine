@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from validate_sbom import validate_spdx
 from grype_validation import validate_grype_report
+from license_inventory import validate_inventory
 
 
 class IntegrityError(RuntimeError):
@@ -169,7 +170,12 @@ def verify_tree(root: Path, commit: str) -> list[str]:
 
     sbom_directory = root / "source-sbom"
     verify_manifest(
-        sbom_directory, {"NexaMachine.spdx.json", "NexaMachine.grype.json"}
+        sbom_directory,
+        {
+            "NexaMachine.spdx.json",
+            "NexaMachine.grype.json",
+            "NexaMachine.licenses.json",
+        },
     )
     try:
         sbom_summary = validate_spdx(sbom_directory / "NexaMachine.spdx.json")
@@ -181,6 +187,13 @@ def verify_tree(root: Path, commit: str) -> list[str]:
         )
     except ValueError as exc:
         raise IntegrityError(f"Invalid Grype report: {exc}") from exc
+    try:
+        license_summary = validate_inventory(
+            sbom_directory / "NexaMachine.licenses.json",
+            sbom_summary["packages"],
+        )
+    except ValueError as exc:
+        raise IntegrityError(f"Invalid package license inventory: {exc}") from exc
     completed.append(
         f"Source SPDX SBOM ({sbom_summary['packages']} packages, "
         f"{sbom_summary['files']} files)"
@@ -188,6 +201,10 @@ def verify_tree(root: Path, commit: str) -> list[str]:
     completed.append(
         f"Grype scan report ({grype_summary['matches']} findings, "
         f"{grype_summary['high']} high, {grype_summary['critical']} critical)"
+    )
+    completed.append(
+        f"License inventory ({license_summary['packages']} packages, "
+        f"{license_summary['packagesWithoutDeclaredLicense']} without declared license)"
     )
     return completed
 
