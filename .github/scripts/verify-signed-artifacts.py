@@ -18,7 +18,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify(directory: Path, expected_files: set[str]) -> None
+def verify(directory: Path, expected_files: set[str]) -> None:
     manifest = directory / "SHA256SUMS"
     if not manifest.is_file():
         raise ValueError(f"Missing checksum manifest: {manifest}")
