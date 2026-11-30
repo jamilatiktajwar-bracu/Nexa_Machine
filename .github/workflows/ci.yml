@@ -33,6 +33,7 @@ jobs:
         run: |
           python3 tests/verify_uploaded_artifacts_tests.py
           python3 tests/verify_signed_artifacts_tests.py
+          python3 tests/validate_sbom_tests.py
       - name: Install Qt6 (Linux)
         if: runner.os == 'Linux'
         run: sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | xargs -r sudo rm -f; sudo apt-get update; sudo apt-get install -y qt6-base-dev xvfb libssl-dev
@@ -471,9 +472,42 @@ jobs:
             mobile/ios/SHA256SUMS
             mobile/ios/NexaMachineUITests.xcresult
           if-no-files-found: warn
+  sbom:
+    name: Generate SPDX software bill of materials
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prepare SBOM output directory
+        run: mkdir -p release
+      - name: Generate SPDX JSON dependency inventory
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: release/NexaMachine.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Validate and checksum SPDX document
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/validate_sbom.py release/NexaMachine.spdx.json
+          (cd release && sha256sum NexaMachine.spdx.json > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Upload source SBOM and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexa-source-sbom
+          path: |
+            release/NexaMachine.spdx.json
+            release/SHA256SUMS
+          if-no-files-found: error
+
   artifact-integrity:
     name: Verify downloaded release artifacts
-    needs: [desktop, mobile, ios-simulator]
+    needs: [desktop, mobile, ios-simulator, sbom]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -502,6 +536,11 @@ jobs:
         with:
           name: nexa-ios-simulator-and-test-results
           path: artifacts/ios-simulator
+      - name: Download SPDX source dependency inventory
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-source-sbom
+          path: artifacts/source-sbom
       - name: Verify checksums, archive contents, and build identity
         env:
           NEXA_EXPECTED_COMMIT: ${{ github.sha }}
