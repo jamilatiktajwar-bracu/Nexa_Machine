@@ -17,6 +17,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Windows: configure/build with Qt; CTest; deploy Qt runtime; two GUI launch/termination attempts; staged install using an absolute CMake prefix (required by Qt's `qt.conf` deployment check); ZIP content checks.
 - [ ] macOS: configure/build with Qt; CTest; two GUI launch/termination attempts; staged install; create a Qt-deployed `.app` bundle, zip and extract it, verify its ad-hoc signature and launch/relaunch the extracted app twice; verify package/app checksums.
 - [ ] Verify the staged CLI executes its platform diagnostic command and the installed GUI launches, remains alive, terminates, and relaunches twice from the actual CMake install prefix on Linux, Windows, and macOS; archive presence alone is insufficient.
+- [ ] Run the real interactive CLI address-safety CTest: confirm address `0` works for `mem`, `mem-write`, `watch`, and `unwatch`, and address `65536` is rejected by all four before narrowing to the 16-bit guest address type.
 
 ### 3. Mobile build and lifecycle
 - [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, AndroidJUnit native VM and fresh-context snapshot tests; the external emulator shell harness then exercises launcher startup, waits for the synchronous durable `ON_STOP` bundle commit (including a valid `NEXA_BUNDLE 2` manifest), repeats force-stop/relaunch recovery, and verifies final "Workspace restored" state after AndroidJUnitRunner exits.
