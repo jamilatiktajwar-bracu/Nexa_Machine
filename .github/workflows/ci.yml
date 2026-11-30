@@ -127,7 +127,19 @@ jobs:
           set -euo pipefail
           pkg="$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
           test -n "$pkg"
-          tar -tzf "$pkg" | grep -E '(^|/)bin/nexa_gui
+          tar -tzf "$pkg" | grep -E '(^|/)bin/nexa_gui$'
+          tar -tzf "$pkg" | grep -E '(^|/)bin/nexa$'
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            package_root="$(mktemp -d)"
+            trap 'rm -rf "$package_root"' EXIT
+            tar -xzf "$pkg" -C "$package_root"
+            extracted="$(find "$package_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+            test -x "$extracted/bin/nexa_gui"
+            test -f "$extracted/libexec/nexa_machine/nexa_gui"
+            find "$extracted" -type f -path '*/nexa/qt/libQt6Widgets.so*' -print -quit | grep -q .
+            find "$extracted" -type f -path '*/nexa/qt/plugins/platforms/libqxcb.so' -print -quit | grep -q .
+            xvfb-run -a bash -c 'set +e; timeout 8s "$1"; code=$?; test "$code" -eq 124 -o "$code" -eq 0' _ "$extracted/bin/nexa_gui"
+          fi
       - name: Verify Windows package archive
         if: runner.os == 'Windows'
         shell: pwsh
