@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.Lifecycle
@@ -119,6 +120,7 @@ private fun NexaScreen() {
 
     DisposableEffect(lifecycleOwner, context, session) {
         val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        var checkpointJob: Job? = null
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && context != 0L && session != 0L) {
                 running = false
@@ -127,16 +129,20 @@ private fun NexaScreen() {
                 val root = File(appContext.filesDir, "nexa/snapshot")
                 root.mkdirs()
                 File(root, "disks").mkdirs()
-                ioScope.launch {
+                // Keep the checkpoint alive if Compose is disposed while the
+                // Activity stops. Cancelling before native save starts could
+                // drop the latest durable snapshot during a rapid force-stop.
+                checkpointJob = ioScope.launch {
                     val result = NexaNative.saveSnapshot(ctx, activeSession, root.absolutePath)
                     if (result != 0) android.util.Log.e("NexaMachine", "Background snapshot failed: " + NexaNative.lastError(ctx))
+                    if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.DESTROYED) ioScope.cancel()
                 }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            ioScope.cancel()
+            if (checkpointJob?.isActive != true) ioScope.cancel()
         }
     }
 

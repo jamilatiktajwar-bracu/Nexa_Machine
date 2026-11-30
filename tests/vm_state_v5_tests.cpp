@@ -96,6 +96,45 @@ int main() {
     assert(restoredV4Output.halted());
     assert(restoredV4Output.deviceOutput() == "K");
 
+    // Reject oversized keyboard queues before allocating and leave live state untouched.
+    const auto oversizedKeyboardPath = std::filesystem::temp_directory_path() / "nexa-state-v5-oversized-keyboard.vm";
+    std::filesystem::copy_file(inputPath, oversizedKeyboardPath,
+        std::filesystem::copy_options::overwrite_existing);
+    constexpr std::uint64_t MaxKeyboardQueueBytes = 1024 * 1024;
+    const std::uint64_t keyboardQueueOffset =
+        8 + 3 * sizeof(std::uint32_t) + 2 * sizeof(std::uint8_t) +
+        2 * sizeof(std::uint64_t) + 2 * sizeof(std::uint8_t) +
+        keyboard.ramSize() + nexa::VM::ScreenWidth * nexa::VM::ScreenHeight +
+        keyboard.program().size() * (sizeof(nexa::Opcode) + sizeof(std::uint8_t)) +
+        keyboard.stackDepth() * sizeof(std::uint16_t) + sizeof(std::uint64_t);
+    {
+        std::fstream fixture(oversizedKeyboardPath,
+            std::ios::in | std::ios::out | std::ios::binary);
+        assert(fixture);
+        fixture.seekp(static_cast<std::streamoff>(keyboardQueueOffset));
+        const std::uint64_t oversizedQueue = MaxKeyboardQueueBytes + 1;
+        fixture.write(reinterpret_cast<const char*>(&oversizedQueue), sizeof(oversizedQueue));
+        fixture.flush();
+        assert(fixture);
+    }
+    nexa::VM protectedVm(1024);
+    protectedVm.loadProgram({
+        {nexa::Opcode::LoadImmediate, 77},
+        {nexa::Opcode::Halt, 0}
+    });
+    protectedVm.writeMemory(9, 0x6b);
+    bool rejectedOversizedQueue = false;
+    try {
+        protectedVm.loadState(oversizedKeyboardPath.string());
+    } catch (const std::runtime_error&) {
+        rejectedOversizedQueue = true;
+    }
+    assert(rejectedOversizedQueue);
+    assert(protectedVm.programCounter() == 0);
+    assert(protectedVm.readMemory(9) == 0x6b);
+    assert(protectedVm.program().size() == 2);
+    assert(!protectedVm.halted());
+
     // Preserve interrupt vectors and the in-flight interrupt return stack.
     nexa::VM interrupt;
     interrupt.loadProgram({
@@ -147,7 +186,6 @@ int main() {
     assert(restoredWatchpointHit.halted());
 
     // Do not persist a partially executed host syscall callback.
-    const auto modePath = std::filesystem::temp_directory_path() / "nexa-state-v5-mode.vm";
     std::filesystem::remove(modePath);
     nexa::VM privileged(1024);
     privileged.loadProgram({
@@ -196,6 +234,35 @@ int main() {
     assert(!std::filesystem::exists(retryPath));
     assert(retry.privilegeMode() == nexa::PrivilegeMode::User);
 
+    // Invalid trailing data must not partially mutate a live VM.
+    const auto transactionalPath = std::filesystem::temp_directory_path() / "nexa-state-v5-transactional.vm";
+    graphics.saveState(transactionalPath.string());
+    {
+        std::ofstream corrupt(transactionalPath, std::ios::binary | std::ios::app);
+        assert(corrupt);
+        const char trailing = '!';
+        corrupt.write(&trailing, 1);
+        corrupt.flush();
+        assert(corrupt);
+    }
+    nexa::VM live(1024);
+    live.loadProgram({
+        {nexa::Opcode::LoadImmediate, 31},
+        {nexa::Opcode::Halt, 0}
+    });
+    live.writeMemory(22, 0x5a);
+    bool rejectedCorruptState = false;
+    try {
+        live.loadState(transactionalPath.string());
+    } catch (const std::runtime_error&) {
+        rejectedCorruptState = true;
+    }
+    assert(rejectedCorruptState);
+    assert(live.programCounter() == 0);
+    assert(live.readMemory(22) == 0x5a);
+    assert(live.program().size() == 2);
+    assert(!live.halted());
+
     // NEXAST04 remains readable and defaults v5-only runtime fields.
     const auto v5Size = std::filesystem::file_size(graphicsPath);
     constexpr std::uint64_t v5TrailerBytes =
@@ -232,5 +299,7 @@ int main() {
     std::remove(debugPath.string().c_str());
     std::remove(modePath.string().c_str());
     std::remove(retryPath.string().c_str());
+    std::remove(transactionalPath.string().c_str());
+    std::remove(oversizedKeyboardPath.string().c_str());
     return 0;
 }

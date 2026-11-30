@@ -144,20 +144,30 @@ wait_for_status() {
   adb logcat -d -t 400 | tail -n 160 >&2
   return 1
 }
+snapshot_manifest_hash() {
+  local manifest="files/nexa/snapshot/disks/manifest.txt"
+  if ! adb shell run-as com.nexa.machine test -s "$manifest" >/dev/null 2>&1; then
+    echo "absent"
+    return 0
+  fi
+  adb shell run-as com.nexa.machine cat "$manifest" 2>/dev/null | sha256sum | awk '{print $1}'
+}
 wait_for_snapshot_manifest() {
+  local previous_hash="$1"
   local manifest="files/nexa/snapshot/disks/manifest.txt"
   for attempt in $(seq 1 90); do
     if adb shell run-as com.nexa.machine test -s "$manifest" >/dev/null 2>&1; then
-      local header
-      header="$(adb shell run-as com.nexa.machine head -n 1 "$manifest" 2>/dev/null | tr -d '\r' || true)"
-      if [ "$header" = "NEXA_BUNDLE 2" ]; then
-        echo "Durable Android VM+disk snapshot manifest verified after $((attempt * 2)) seconds."
+      local header current_hash
+      header="$(adb shell run-as com.nexa.machine head -n 1 "$manifest" 2>/dev/null | tr -d '\\r' || true)"
+      current_hash="$(snapshot_manifest_hash || true)"
+      if [ "$header" = "NEXA_BUNDLE 2" ] && [ "$current_hash" != "$previous_hash" ]; then
+        echo "New durable Android checkpoint manifest verified after $((attempt * 2)) seconds."
         return 0
       fi
     fi
     sleep 2
   done
-  echo 'Background VM+disk snapshot manifest was not published' >&2
+  echo 'Background snapshot did not publish a new manifest after ON_STOP' >&2
   adb shell run-as com.nexa.machine ls -lR files/nexa/snapshot >&2 || true
   adb logcat -d -v threadtime | grep -E 'NexaMachine|AndroidRuntime|FATAL EXCEPTION' | tail -n 100 >&2 || true
   return 1
@@ -175,8 +185,11 @@ for cycle in 1 2; do
   else
     wait_for_status 'Workspace restored'
   fi
+  # Record the current generation so an instrumentation-created manifest
+  # cannot satisfy this lifecycle checkpoint test.
+  previous_manifest_hash="$(snapshot_manifest_hash)"
   adb shell input keyevent KEYCODE_HOME
-  wait_for_snapshot_manifest
+  wait_for_snapshot_manifest "$previous_manifest_hash"
   adb shell am force-stop com.nexa.machine
 done
 launch_and_capture_ui
