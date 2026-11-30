@@ -46,6 +46,10 @@ def verify(directory: Path, expected_files: set[str]) -> None
         digest = sha256_file(path)
         if digest != expected_digest:
             raise ValueError(f"SHA-256 mismatch after download: {path}")
+        if name == "ios-signature.txt":
+            if "TeamIdentifier=" not in path.read_text(encoding="utf-8", errors="replace"):
+                raise ValueError("Signed iOS archive is missing Team ID evidence")
+            continue
         try:
             with zipfile.ZipFile(path) as archive:
                 member = archive.testzip()
@@ -63,11 +67,6 @@ def verify(directory: Path, expected_files: set[str]) -> None
         if name == "NexaMachine.xcarchive.zip":
             if not any(item.endswith("NexaMachine.app/Info.plist") for item in names):
                 raise ValueError("Signed iOS archive has no application Info.plist")
-            signature = directory / "ios-signature.txt"
-            if not signature.is_file() or "TeamIdentifier=" not in signature.read_text(
-                encoding="utf-8", errors="replace"
-            ):
-                raise ValueError("Signed iOS archive is missing Team ID evidence")
     print(f"PASS: {directory.name} post-upload integrity ({len(entries)} files)")
 
 
@@ -75,7 +74,7 @@ def main() -> int:
     root = Path("artifacts")
     try:
         verify(root / "android", {"app-release.apk", "app-release.aab"})
-        verify(root / "ios", {"NexaMachine.xcarchive.zip"})
+        verify(root / "ios", {"NexaMachine.xcarchive.zip", "ios-signature.txt"})
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
