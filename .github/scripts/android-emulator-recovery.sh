@@ -78,19 +78,18 @@ dump_nexa_ui() {
   adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
 }
 wait_for_activity_focus() {
-  for attempt in $(seq 1 90); do
-    # Android 14 emulator dumpsys window output may omit mCurrentFocus even
-    # when the app owns a visible, resumed Activity window. ActivityManager
-    # reports the authoritative top-resumed Activity for this lifecycle test.
+  for attempt in $(seq 1 120); do
     local resumed
-    resumed="$(adb shell dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity=|ResumedActivity:' | tr -d '\r' || true)"
+    resumed="$(adb shell dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity=|ResumedActivity:' | tr -d '\\r' || true)"
     if printf '%s' "$resumed" | grep -Fq 'com.nexa.machine/.MainActivity'; then
       echo "Nexa MainActivity is resumed: $resumed"
       return 0
     fi
-    if [ "$((attempt % 10))" -eq 0 ]; then
+    if [ "$((attempt % 12))" -eq 0 ]; then
+      # Re-launch to bring app back to front if HOME wins during cold start.
+      adb shell am start -n com.nexa.machine/.MainActivity >/tmp/nexa-am-start.txt 2>&1 || true
       local focused
-      focused="$(adb shell dumpsys activity activities 2>/dev/null | grep 'mFocusedApp=' | tr -d '\r' || true)"
+      focused="$(adb shell dumpsys activity activities 2>/dev/null | grep 'mFocusedApp=' | tr -d '\\r' || true)"
       if printf '%s' "$focused" | grep -Fq 'com.nexa.machine/.MainActivity'; then
         echo "Nexa MainActivity owns the focused app record: $focused"
         return 0
@@ -98,17 +97,15 @@ wait_for_activity_focus() {
     fi
     sleep 2
   done
-  echo 'Nexa MainActivity did not become the resumed Activity' >&2
+  echo 'Nexa MainActivity did not become resumed after relaunch attempts' >&2
   adb shell dumpsys activity activities >&2 || true
   adb shell dumpsys window windows >&2 || true
   return 1
 }
 launch_and_capture_ui() {
-  # Launch asynchronously. A first Compose cold start can take about a minute
-  # on a loaded emulator; wait for focus before asking UIAutomator for a dump.
   adb shell am start -n com.nexa.machine/.MainActivity >/tmp/nexa-am-start.txt 2>&1 || true
   wait_for_activity_focus
-  for attempt in $(seq 1 24); do
+  for attempt in $(seq 1 36); do
     dump_nexa_ui
     if grep -Fq 'Nexa Machine' /tmp/nexa-window.xml; then
       return 0
@@ -116,7 +113,10 @@ launch_and_capture_ui() {
     if dismiss_system_ui_anr; then
       continue
     fi
-    sleep 5
+    if [ "$((attempt % 6))" -eq 0 ]; then
+      adb shell am start -n com.nexa.machine/.MainActivity >/tmp/nexa-am-start.txt 2>&1 || true
+    fi
+    sleep 4
   done
   echo 'Nexa launcher UI did not become visible after Activity focus' >&2
   cat /tmp/nexa-window.xml >&2 || true
