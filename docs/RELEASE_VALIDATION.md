@@ -1,6 +1,6 @@
 # Release validation and readiness checklist
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
 This checklist separates source-level features, automated CI evidence, and release-signing evidence. A green test suite is not equivalent to a signed release or a real-device installation.
 
@@ -29,6 +29,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Rollback test: inject failure after VM state apply and after disk copy; verify both VM and disk return to pre-restore state. C API regression tests also assert that restore diagnostics report `RESTORE_FAILED` rather than preserving a successful preflight recovery status.
 - [ ] Crash-consistency boundary: C API/mobile snapshot saves publish an immutable generation and atomic manifest commit point; restore uses a coordinated transaction journal and subprocess crash/restart tests; the Qt GUI bundle path still uses in-process rollback only. Keep those guarantees distinct. Power-loss durability is not claimed unless tested with durable writes and an appropriate test harness.
 - [ ] Repeated save/restore cycles; the desktop CI matrix now repeats the snapshot journal and C API crash-recovery tests three times per OS. Review the run result and test logs before marking this passed.
+- [ ] Snapshot journal validation rejects target/backup aliasing, duplicate target or backup paths, journal-control and sidecar collisions, stale rollback staging files, and verifies complete sidecar mappings before changing disk files. Relative-path recovery must remain stable across working-directory changes.
 
 ### 5. Release artifacts
 - [ ] Clean build from a fresh checkout.
