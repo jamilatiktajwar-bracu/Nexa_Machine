@@ -99,6 +99,13 @@ if(NEXA_BUILD_HOST_TOOLS)
   target_link_libraries(nexa_os_tests PRIVATE nexa_vm_core)
   target_include_directories(nexa_os_tests PRIVATE include)
   add_test(NAME nexa_os_tests COMMAND nexa_os_tests)
+  add_test(
+   NAME nexa_cli_address_safety_tests
+   COMMAND ${CMAKE_COMMAND}
+    -DNEXA_EXECUTABLE=$<TARGET_FILE:nexa>
+    -DTEST_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_address_safety_tests.cmake
+  )
  endif()
  # Keep assertions active in Release test binaries; several legacy tests use assert
  # to execute API calls, and NDEBUG would silently remove those calls.
