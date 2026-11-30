@@ -32,6 +32,7 @@ static bool attachDisk(NexaContext* context, uint64_t session, const fs::path& d
 }
 
 int main(int argc, char** argv) {
+    std::cerr << "[TRACE] snapshot C API recovery test entered; argc=" << argc << std::endl;
     const auto root = rootPath();
     const auto disk = root / "guest.disk";
     const auto vmState = root / "snapshot.vm";
@@ -40,6 +41,7 @@ int main(int argc, char** argv) {
     const auto journal = fs::path(disk.string() + ".nexa-journal");
 
     if (argc == 3 && std::string(argv[1]) == "--restore-crash-child") {
+        std::cerr << "[TRACE] child mode entered; failpoint=" << argv[2] << std::endl;
         NexaContext* context = nexa_context_create();
         if (!context) return 10;
         uint64_t session = 0;
@@ -65,6 +67,7 @@ int main(int argc, char** argv) {
     fs::remove_all(root);
     fs::create_directories(root);
     fillFile(disk, 0x41);
+    std::cerr << "[TRACE] parent fixture initialized" << std::endl;
 
     NexaContext* setup = nexa_context_create();
     if (!setup) return 1;
@@ -100,11 +103,15 @@ int main(int argc, char** argv) {
         return 3;
     }
     nexa_context_destroy(setup);
+    std::cerr << "[TRACE] baseline snapshot and pre-crash state saved" << std::endl;
 
     for (const int failpoint : {3, 4}) {
+        for (int repetition = 0; repetition < 3; ++repetition) {
+        std::cerr << "[TRACE] launching child failpoint=" << failpoint << " repetition=" << repetition << std::endl;
         const int childStatus = nexa_test::runChildProcess(
             argv[0], {"--restore-crash-child", std::to_string(failpoint)});
         const int expectedStatus = failpoint == 3 ? 83 : 84;
+        std::cerr << "[TRACE] child returned status=" << childStatus << std::endl;
         if (childStatus != expectedStatus || !fs::exists(journal)) {
             std::cerr << "restore child missed crash failpoint " << failpoint
                       << " (status " << childStatus << ")\n";
@@ -116,6 +123,7 @@ int main(int argc, char** argv) {
         if (!restarted) return 5;
         uint64_t restartedSession = 0;
         NexaRecoveryReport recoveryReport{};
+        std::cerr << "[TRACE] child crash observed; starting fresh-session recovery" << std::endl;
         if (nexa_session_create_recovering(restarted, "restarted-session", 1024,
                                                vmState.string().c_str(), snapshotDir.string().c_str(),
                                                &restartedSession) != 0 ||
@@ -127,6 +135,7 @@ int main(int argc, char** argv) {
             nexa_context_destroy(restarted);
             return 6;
         }
+        std::cerr << "[TRACE] fresh-session recovery completed" << std::endl;
         std::array<uint8_t, 512> observed{};
         uint8_t restoredRam = 0;
         NexaSessionInfo restoredCpuState{};
@@ -151,9 +160,11 @@ int main(int argc, char** argv) {
             std::cerr << "new session did not restore pre-transaction RAM and disk at failpoint "
                       << failpoint << '\n';
             return 7;
+            }
         }
     }
 
+    std::cerr << "[TRACE] all six abrupt-crash recovery cycles passed; entering commit-marker consistency test" << std::endl;
     // The durable VM commit marker is published only after the disk
     // coordinator reaches COMMITTED. A contradictory PREPARED journal must
     // be rejected without rolling disks back or deleting recovery material.
@@ -194,8 +205,10 @@ int main(int argc, char** argv) {
     nexa_context_destroy(mismatch);
 
     {
-        // Close the read stream before deleting its backing fixture directory.
-        // Windows CRT file sharing can otherwise fail-fast on remove_all(root).
+        // Keep the stream lifetime inside this scope. Windows does not permit
+        // removing an open file on all CRT/filesystem paths; letting this
+        // stream survive into remove_all(root) turned cleanup into a fail-fast
+        // after every recovery assertion had already passed.
         std::ifstream diskAfterMismatch(disk, std::ios::binary);
         unsigned char diskByte = 0;
         diskAfterMismatch.read(reinterpret_cast<char*>(&diskByte), 1);
@@ -207,8 +220,11 @@ int main(int argc, char** argv) {
             std::cerr << "PREPARED journal plus committed VM marker was not safely rejected\n";
             return 9;
         }
-    }
+    } // Close diskAfterMismatch before removing the fixture directory.
+    std::cerr << "[TRACE] commit-marker mismatch rejected safely; disk stream closed" << std::endl;
+
     fs::remove_all(root);
+    std::cerr << "[TRACE] temporary recovery fixture cleanup completed" << std::endl;
     std::cout << "C API restore_bundle process-crash and session recovery tests passed\n";
     return 0;
 }
