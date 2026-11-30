@@ -225,16 +225,23 @@ jobs:
           APP_EXECUTABLE="$EXTRACTED_APP/Contents/MacOS/NexaMachine"
           test -x "$APP_EXECUTABLE"
           codesign --verify --deep --strict "$EXTRACTED_APP"
+          # Record the executable's linked dependencies and reject RPATHs that
+          # point back into Homebrew; the extracted app must not rely on the CI host.
+          otool -L "$APP_EXECUTABLE" | tee "$RUNNER_TEMP/nexa-app-dependencies.txt"
+          otool -l "$APP_EXECUTABLE" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' \
+            | tee "$RUNNER_TEMP/nexa-app-rpaths.txt"
+          if grep -E '^/opt/homebrew/|^/usr/local/opt/' "$RUNNER_TEMP/nexa-app-rpaths.txt"; then
+            echo "Extracted app retains a host Homebrew RPATH" >&2
+            exit 1
+          fi
+          unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH DYLD_FRAMEWORK_PATH DYLD_LIBRARY_PATH
           for attempt in 1 2; do
-            QT_PLUGIN_PATH="$EXTRACTED_APP/Contents/PlugIns" \
-            QT_QPA_PLATFORM_PLUGIN_PATH="$EXTRACTED_APP/Contents/PlugIns/platforms" \
-            DYLD_FRAMEWORK_PATH="$EXTRACTED_APP/Contents/Frameworks" \
-              "$APP_EXECUTABLE" >"$RUNNER_TEMP/nexa-app-smoke.log" 2>&1 &
+            "$APP_EXECUTABLE" >"$RUNNER_TEMP/nexa-app-smoke.log" 2>&1 &
             pid=$!
             sleep 5
             if ! kill -0 "$pid" 2>/dev/null; then
               cat "$RUNNER_TEMP/nexa-app-smoke.log"
-              echo "Extracted macOS app exited during launch attempt $attempt" >&2
+              echo "Extracted macOS app exited during clean-environment launch attempt $attempt" >&2
               exit 1
             fi
             kill "$pid"
