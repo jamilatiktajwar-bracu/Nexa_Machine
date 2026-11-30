@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -118,25 +119,39 @@ private fun NexaScreen() {
     }
 
     DisposableEffect(lifecycleOwner, context, session) {
-        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && context != 0L && session != 0L) {
                 running = false
                 val ctx = context
                 val activeSession = session
                 val root = File(appContext.filesDir, "nexa/snapshot")
+                val disks = File(root, "disks")
                 root.mkdirs()
-                File(root, "disks").mkdirs()
-                ioScope.launch {
-                    val result = NexaNative.saveSnapshot(ctx, activeSession, root.absolutePath)
-                    if (result != 0) android.util.Log.e("NexaMachine", "Background snapshot failed: " + NexaNative.lastError(ctx))
+                disks.mkdirs()
+
+                // ON_STOP is the last reliable lifecycle callback before Android
+                // may freeze or kill a background process. Wait for the durable
+                // bundle commit instead of launching a fire-and-forget coroutine.
+                val result = runBlocking(Dispatchers.IO) {
+                    NexaNative.saveSnapshot(ctx, activeSession, root.absolutePath)
+                }
+                val manifest = File(disks, "manifest.txt")
+                if (result != 0) {
+                    android.util.Log.e(
+                        "NexaMachine",
+                        "Background snapshot failed: " + NexaNative.lastError(ctx)
+                    )
+                } else {
+                    android.util.Log.i(
+                        "NexaMachine",
+                        "Background snapshot committed; manifestBytes=${manifest.length()}"
+                    )
                 }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            ioScope.cancel()
         }
     }
 
