@@ -111,6 +111,48 @@ jobs:
         run: |
           test -x install-root/bin/nexa || test -f install-root/bin/nexa.exe
           test -f install-root/bin/nexa_gui || test -f install-root/bin/nexa_gui.exe
+      - name: Installed GUI launch and restart smoke (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          GUI="$(pwd)/install-root/bin/nexa_gui"
+          for attempt in 1 2; do
+            xvfb-run -a bash -c 'set +e; timeout 8s "$1"; code=$?; test "$code" -eq 124 -o "$code" -eq 0' _ "$GUI"
+          done
+      - name: Installed GUI launch and restart smoke (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          GUI="$(pwd)/install-root/bin/nexa_gui"
+          for attempt in 1 2; do
+            "$GUI" >installed-gui-smoke.log 2>&1 &
+            pid=$!
+            sleep 5
+            if ! kill -0 "$pid" 2>/dev/null; then
+              cat installed-gui-smoke.log
+              echo "Installed GUI exited during launch attempt $attempt" >&2
+              exit 1
+            fi
+            kill "$pid"
+            wait "$pid" || true
+          done
+      - name: Installed GUI launch and restart smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installRoot = [System.IO.Path]::GetFullPath("install-root")
+          $gui = Join-Path $installRoot "bin/nexa_gui.exe"
+          $env:Path = "$(Join-Path $installRoot 'bin');$env:QT_ROOT_DIR\bin;$env:Path"
+          $env:QT_PLUGIN_PATH = Join-Path $installRoot "bin"
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = Join-Path $installRoot "bin/platforms"
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            $proc = Start-Process -FilePath $gui -WorkingDirectory (Split-Path -Parent $gui) -PassThru
+            Start-Sleep -Seconds 5
+            if ($proc.HasExited) { throw "Installed GUI exited during launch attempt $attempt" }
+            Stop-Process -Id $proc.Id -Force
+          }
       - name: Package
         run: cpack --config build/CPackConfig.cmake -B release
       - name: Verify Unix package archive
@@ -168,10 +210,10 @@ jobs:
           path: release/*
       - name: CLI install smoke (Unix)
         if: runner.os != 'Windows'
-        run: ./install-root/bin/nexa
+        run: ./install-root/bin/nexa --platform
       - name: CLI install smoke (Windows)
         if: runner.os == 'Windows'
-        run: .\\install-root\\bin\\nexa.exe
+        run: .\\install-root\\bin\\nexa.exe --platform
   mobile:
     timeout-minutes: 75
     runs-on: ubuntu-24.04
