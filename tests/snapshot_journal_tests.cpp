@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iomanip>
 #include <string>
 
 static void write(const std::filesystem::path& p, const std::string& value) {
@@ -56,6 +57,80 @@ int runJournalTests(int argc, char** argv) {
     // normal test process so crash children never delete parent-owned files.
     fs::remove_all(root);
     fs::create_directories(root);
+
+    // Reject self-aliasing, duplicate targets, and duplicate backups before
+    // creating rollback images or publishing a transaction journal.
+    const auto aliasTarget = root / "alias-target.img";
+    const auto aliasJournal = root / "alias-target.journal";
+    write(aliasTarget, "must-survive-invalid-journal");
+    bool selfAliasRejected = false;
+    try { (void)nexa::snapshot::prepare(aliasJournal, {{aliasTarget, aliasTarget}}); }
+    catch (const std::runtime_error&) { selfAliasRejected = true; }
+    if (!selfAliasRejected || read(aliasTarget) != "must-survive-invalid-journal" ||
+        fs::exists(aliasJournal)) {
+        std::cerr << "self-aliasing journal entry was not rejected before mutation\\n";
+        return 1;
+    }
+
+    const auto duplicateA = root / "duplicate-a.img";
+    const auto duplicateB = root / "duplicate-b.img";
+    const auto duplicateBackup = root / "duplicate.rollback";
+    const auto duplicateCoordinator = root / "duplicate-group.journal";
+    const auto duplicateSidecarA = fs::path(duplicateA.string() + ".nexa-journal");
+    const auto duplicateSidecarB = fs::path(duplicateB.string() + ".nexa-journal");
+    write(duplicateA, "duplicate-target-a");
+    write(duplicateB, "duplicate-target-b");
+    bool duplicateBackupRejected = false;
+    try {
+        (void)nexa::snapshot::prepareGroup(duplicateCoordinator, {
+            {duplicateSidecarA, {duplicateA, duplicateBackup}},
+            {duplicateSidecarB, {duplicateB, duplicateBackup}}
+        });
+    } catch (const std::runtime_error&) { duplicateBackupRejected = true; }
+    if (!duplicateBackupRejected || fs::exists(duplicateBackup) ||
+        fs::exists(duplicateCoordinator) ||
+        fs::exists(fs::path(duplicateCoordinator.string() + ".links")) ||
+        read(duplicateA) != "duplicate-target-a" ||
+        read(duplicateB) != "duplicate-target-b") {
+        std::cerr << "duplicate rollback backup was not rejected before mutation\\n";
+        return 1;
+    }
+
+    bool duplicateTargetRejected = false;
+    try {
+        (void)nexa::snapshot::prepareGroup(duplicateCoordinator, {
+            {duplicateSidecarA, {duplicateA, root / "duplicate-a.rollback"}},
+            {duplicateSidecarA, {duplicateA, root / "duplicate-b.rollback"}}
+        });
+    } catch (const std::runtime_error&) { duplicateTargetRejected = true; }
+    if (!duplicateTargetRejected ||
+        fs::exists(root / "duplicate-a.rollback") ||
+        fs::exists(root / "duplicate-b.rollback") ||
+        fs::exists(duplicateCoordinator)) {
+        std::cerr << "duplicate transaction target was not rejected before mutation\\n";
+        return 1;
+    }
+
+    // A hand-crafted journal must not be able to make cleanup delete its own target.
+    {
+        std::ofstream invalid(aliasJournal, std::ios::trunc);
+        invalid << "NEXA_SNAPSHOT_JOURNAL 1\\nPREPARED\\n1\\n"
+                << std::quoted(aliasTarget.string()) << ' '
+                << std::quoted(aliasTarget.string()) << ' '
+                << fs::file_size(aliasTarget) << ' '
+                << nexa::snapshot::checksum(aliasTarget) << '\\n';
+    }
+    bool malformedAliasRejected = false;
+    try {
+        nexa::snapshot::JournalPhase phase{};
+        (void)nexa::snapshot::readJournal(aliasJournal, phase);
+    } catch (const std::runtime_error&) { malformedAliasRejected = true; }
+    if (!malformedAliasRejected || read(aliasTarget) != "must-survive-invalid-journal") {
+        std::cerr << "malformed self-aliasing journal was not rejected\\n";
+        return 1;
+    }
+    fs::remove(aliasJournal);
+    fs::remove(aliasTarget);
 
     // The Windows durable-flush path must preserve Unicode filesystem paths.
     const auto unicodeFlushPath = root / fs::u8path(u8"journal-\u03bb-flush.txt");
