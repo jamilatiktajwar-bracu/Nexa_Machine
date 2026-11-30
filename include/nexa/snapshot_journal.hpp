@@ -29,6 +29,16 @@ struct JournalEntry {
 };
 enum class JournalPhase { Prepared, Committed };
 
+// Construct temporary files as siblings of the destination. Building the name
+// separately from the parent path avoids accidentally treating a filename as
+// a directory on Windows.
+inline std::filesystem::path siblingPathWithSuffix(
+    const std::filesystem::path& destination, const std::string& suffix) {
+    auto filename = destination.filename();
+    filename += suffix;
+    return destination.parent_path() / filename;
+}
+
 inline std::filesystem::path normalizeJournalPath(const std::filesystem::path& input) {
     if (input.empty()) throw std::runtime_error("Snapshot journal path is empty");
     std::error_code ec;
@@ -126,17 +136,6 @@ inline std::vector<std::filesystem::path> readJournalLinks(
         }
     }
     return {actual.begin(), actual.end()};
-}
-
-
-// Construct temporary files as siblings of the destination. Building the name
-// separately from the parent path avoids accidentally treating a filename as
-// a directory on Windows.
-inline std::filesystem::path siblingPathWithSuffix(
-    const std::filesystem::path& destination, const std::string& suffix) {
-    auto filename = destination.filename();
-    filename += suffix;
-    return destination.parent_path() / filename;
 }
 
 inline std::uint64_t checksum(const std::filesystem::path& path) {
