@@ -142,7 +142,7 @@ class UploadedArtifactVerifierTests(unittest.TestCase):
 
     def test_all_uploaded_artifact_types_pass(self) -> None:
         completed = VERIFIER.verify_tree(self.root, COMMIT)
-        self.assertEqual(len(completed), 6)
+        self.assertEqual(len(completed), 7)
 
     def test_corrupted_downloaded_apk_is_rejected(self) -> None:
         apk = self.root / "android-debug" / "app-debug.apk"
