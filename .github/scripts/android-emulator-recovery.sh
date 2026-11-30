@@ -158,8 +158,12 @@ wait_for_snapshot_manifest() {
     sleep 2
   done
   echo 'Background VM+disk snapshot manifest was not published' >&2
+  echo 'Snapshot directory listing:' >&2
   adb shell run-as com.nexa.machine ls -lR files/nexa/snapshot >&2 || true
-  adb logcat -d -v threadtime | grep -E 'NexaMachine|AndroidRuntime|FATAL EXCEPTION' | tail -n 100 >&2 || true
+  echo 'Observed bundle manifest:' >&2
+  adb shell run-as com.nexa.machine cat "$manifest" >&2 || true
+  echo 'Nexa lifecycle log:' >&2
+  adb logcat -d -v threadtime -s NexaMachine:I NexaMachine:E AndroidRuntime:E >&2 || true
   return 1
 }
 for cycle in 1 2; do
