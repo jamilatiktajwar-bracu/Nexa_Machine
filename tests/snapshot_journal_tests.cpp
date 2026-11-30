@@ -163,7 +163,8 @@ COMMITTED
 0
 trailing-data
 )"
-    };    for (const auto& malformed : malformedJournals) {
+    };
+    for (const auto& malformed : malformedJournals) {
         write(parserJournal, malformed);
         bool parserRejected = false;
         try {
@@ -171,7 +172,7 @@ trailing-data
             (void)nexa::snapshot::readJournal(parserJournal, phase);
         } catch (const std::runtime_error&) { parserRejected = true; }
         if (!parserRejected) {
-            std::cerr << "malformed journal parser case was accepted\\n";
+            std::cerr << "malformed journal parser case was accepted\n";
             return 1;
         }
     }
