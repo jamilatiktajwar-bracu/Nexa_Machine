@@ -53,14 +53,14 @@ class SignedArtifactVerifierTests(unittest.TestCase):
             "Identifier=org.nexa.machine\nTeamIdentifier=ABCDE12345\n",
             encoding="utf-8",
         )
-        write_manifest(ios, ["NexaMachine.xcarchive.zip"])
+        write_manifest(ios, ["NexaMachine.xcarchive.zip", "ios-signature.txt"])
 
     def tearDown(self) -> None:
         self.temp.cleanup()
 
     def test_signed_mobile_artifacts_pass(self) -> None:
         VERIFIER.verify(self.root / "android", {"app-release.apk", "app-release.aab"})
-        VERIFIER.verify(self.root / "ios", {"NexaMachine.xcarchive.zip"})
+        VERIFIER.verify(self.root / "ios", {"NexaMachine.xcarchive.zip", "ios-signature.txt"})
 
     def test_download_corruption_is_rejected(self) -> None:
         apk = self.root / "android" / "app-release.apk"
