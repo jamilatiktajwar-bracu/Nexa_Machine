@@ -101,7 +101,7 @@ int main() {
     // Text manifests may use CRLF on Windows; normalize line endings before
     // validating individual records while leaving the serialized fixture intact.
     const auto stripCarriageReturn = [](std::string& line) {
-        if (!line.empty() && line.back() == '\\r') line.pop_back();
+        if (!line.empty() && line.back() == '\r') line.pop_back();
     };
     stripCarriageReturn(header);
     stripCarriageReturn(vmRecord);
