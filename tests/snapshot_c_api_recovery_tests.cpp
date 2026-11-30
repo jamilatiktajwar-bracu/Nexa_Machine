@@ -164,6 +164,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    std::cerr << "[TRACE] all six abrupt-crash recovery cycles passed; entering commit-marker consistency test" << std::endl;
     // The durable VM commit marker is published only after the disk
     // coordinator reaches COMMITTED. A contradictory PREPARED journal must
     // be rejected without rolling disks back or deleting recovery material.
@@ -203,19 +204,27 @@ int main(int argc, char** argv) {
     const int reportStatus = nexa_snapshot_recovery_report_get(mismatch, &mismatchReport);
     nexa_context_destroy(mismatch);
 
-    std::ifstream diskAfterMismatch(disk, std::ios::binary);
-    unsigned char diskByte = 0;
-    diskAfterMismatch.read(reinterpret_cast<char*>(&diskByte), 1);
-    if (mismatchStatus == 0 || mismatchSession != 0 || reportStatus != 0 ||
-        mismatchReport.attempted != 1 || mismatchReport.success != 0 ||
-        std::string(mismatchReport.phase) != "PREPARED" ||
-        diskByte != 0x43 || !fs::exists(rollbackDisk) ||
-        !fs::exists(coordinator) || !fs::exists(committedMarker)) {
-        std::cerr << "PREPARED journal plus committed VM marker was not safely rejected\n";
-        return 9;
-    }
+    {
+        // Keep the stream lifetime inside this scope. Windows does not permit
+        // removing an open file on all CRT/filesystem paths; letting this
+        // stream survive into remove_all(root) turned cleanup into a fail-fast
+        // after every recovery assertion had already passed.
+        std::ifstream diskAfterMismatch(disk, std::ios::binary);
+        unsigned char diskByte = 0;
+        diskAfterMismatch.read(reinterpret_cast<char*>(&diskByte), 1);
+        if (mismatchStatus == 0 || mismatchSession != 0 || reportStatus != 0 ||
+            mismatchReport.attempted != 1 || mismatchReport.success != 0 ||
+            std::string(mismatchReport.phase) != "PREPARED" ||
+            diskByte != 0x43 || !fs::exists(rollbackDisk) ||
+            !fs::exists(coordinator) || !fs::exists(committedMarker)) {
+            std::cerr << "PREPARED journal plus committed VM marker was not safely rejected\n";
+            return 9;
+        }
+    } // Close diskAfterMismatch before removing the fixture directory.
+    std::cerr << "[TRACE] commit-marker mismatch rejected safely; disk stream closed" << std::endl;
 
     fs::remove_all(root);
+    std::cerr << "[TRACE] temporary recovery fixture cleanup completed" << std::endl;
     std::cout << "C API restore_bundle process-crash and session recovery tests passed\n";
     return 0;
 }
