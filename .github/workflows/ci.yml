@@ -28,6 +28,9 @@ jobs:
       - name: Test Android Gradle retry helper
         if: runner.os == 'Linux'
         run: bash tests/gradle_retry_helper_tests.sh
+      - name: Test uploaded-artifact verifier
+        if: runner.os == 'Linux'
+        run: python3 tests/verify_uploaded_artifacts_tests.py
       - name: Install Qt6 (Linux)
         if: runner.os == 'Linux'
         run: sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | xargs -r sudo rm -f; sudo apt-get update; sudo apt-get install -y qt6-base-dev xvfb libssl-dev
@@ -287,8 +290,13 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          pkg=$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)
-          (cd release && sha256sum "$(basename "$pkg")" > SHA256SUMS)
+          (
+            cd release
+            shopt -s nullglob
+            archives=( *.tar.gz *.zip )
+            (("${#archives[@]}" > 0))
+            sha256sum -- "${archives[@]}" > SHA256SUMS
+          )
           printf 'NexaMachine\nRef: %s\nCommit: %s\nPlatform: %s\n' '${{ github.ref_name }}' '${{ github.sha }}' '${{ runner.os }}' > release/BUILDINFO.txt
       - name: Generate release metadata (Windows)
         if: runner.os == 'Windows'
@@ -461,6 +469,42 @@ jobs:
             mobile/ios/SHA256SUMS
             mobile/ios/NexaMachineUITests.xcresult
           if-no-files-found: warn
+  artifact-integrity:
+    name: Verify downloaded release artifacts
+    needs: [desktop, mobile, ios-simulator]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Download Linux desktop package
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-desktop-Linux
+          path: artifacts/desktop-linux
+      - name: Download Windows desktop package
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-desktop-Windows
+          path: artifacts/desktop-windows
+      - name: Download macOS package and app bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-desktop-macOS
+          path: artifacts/desktop-macos
+      - name: Download Android debug APK
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-android-debug-apk
+          path: artifacts/android-debug
+      - name: Download iOS simulator app and test evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-ios-simulator-and-test-results
+          path: artifacts/ios-simulator
+      - name: Verify checksums, archive contents, and build identity
+        env:
+          NEXA_EXPECTED_COMMIT: ${{ github.sha }}
+        run: python3 .github/scripts/verify-uploaded-artifacts.py --root artifacts --commit "$NEXA_EXPECTED_COMMIT"
+
   android-signed-release:
     if: github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile
     timeout-minutes: 75
