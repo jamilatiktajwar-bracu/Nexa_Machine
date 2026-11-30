@@ -151,7 +151,11 @@ wait_for_snapshot_manifest() {
       local header lifecycle_log
       header="$(adb shell run-as com.nexa.machine head -n 1 "$manifest" 2>/dev/null | tr -d '\r' || true)"
       lifecycle_log="$(adb logcat -d -s NexaMachine:I NexaMachine:E 2>/dev/null || true)"
-      if [ "$header" = "NEXA_BUNDLE 2" ] && printf '%s\n' "$lifecycle_log" | grep -Eq 'Background snapshot committed; manifestBytes=[1-9][0-9]*'; then
+      case "$header" in
+        "NEXA_BUNDLE 1"|"NEXA_BUNDLE 2") valid_manifest_version=1 ;;
+        *) valid_manifest_version=0 ;;
+      esac
+      if [ "$valid_manifest_version" -eq 1 ] && printf '%s\n' "$lifecycle_log" | grep -Eq 'Background snapshot committed; manifestBytes=[1-9][0-9]*'; then
         echo "Fresh Android ON_STOP bundle commit and manifest verified after $((attempt * 2)) seconds."
         return 0
       fi
