@@ -153,6 +153,61 @@ jobs:
             if ($proc.HasExited) { throw "Installed GUI exited during launch attempt $attempt" }
             Stop-Process -Id $proc.Id -Force
           }
+      - name: Create, extract and launch macOS app bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$PWD/NexaMachine.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          install -m 755 install-root/bin/nexa_gui "$APP/Contents/MacOS/NexaMachine"
+          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>NexaMachine</string>
+            <key>CFBundleIdentifier</key><string>org.nexa.machine</string>
+            <key>CFBundleName</key><string>NexaMachine</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>2.34.0</string>
+            <key>CFBundleVersion</key><string>2.34.0</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          QT_PREFIX="$(brew --prefix qt)"
+          MACDEPLOYQT="$QT_PREFIX/bin/macdeployqt"
+          test -x "$MACDEPLOYQT"
+          "$MACDEPLOYQT" "$APP" -always-overwrite
+          codesign --force --deep --sign - "$APP"
+          mkdir -p release
+          APP_ZIP="$PWD/release/NexaMachine.app.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$APP_ZIP"
+          EXTRACT_ROOT="$RUNNER_TEMP/nexa-app-extract"
+          rm -rf "$EXTRACT_ROOT"
+          mkdir -p "$EXTRACT_ROOT"
+          ditto -x -k --sequesterRsrc "$APP_ZIP" "$EXTRACT_ROOT"
+          EXTRACTED_APP="$EXTRACT_ROOT/NexaMachine.app"
+          APP_EXECUTABLE="$EXTRACTED_APP/Contents/MacOS/NexaMachine"
+          test -x "$APP_EXECUTABLE"
+          codesign --verify --deep --strict "$EXTRACTED_APP"
+          for attempt in 1 2; do
+            QT_PLUGIN_PATH="$EXTRACTED_APP/Contents/PlugIns" \
+            QT_QPA_PLATFORM_PLUGIN_PATH="$EXTRACTED_APP/Contents/PlugIns/platforms" \
+            DYLD_FRAMEWORK_PATH="$EXTRACTED_APP/Contents/Frameworks" \
+              "$APP_EXECUTABLE" >"$RUNNER_TEMP/nexa-app-smoke.log" 2>&1 &
+            pid=$!
+            sleep 5
+            if ! kill -0 "$pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/nexa-app-smoke.log"
+              echo "Extracted macOS app exited during launch attempt $attempt" >&2
+              exit 1
+            fi
+            kill "$pid"
+            wait "$pid" || true
+          done
       - name: Package
         run: cpack --config build/CPackConfig.cmake -B release
       - name: Verify Unix package archive
@@ -177,7 +232,12 @@ jobs:
         shell: bash
         run: |
           pkg=$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)
-          (cd release && sha256sum "$(basename "$pkg")" > SHA256SUMS)
+          test -n "$pkg"
+          if [ -f release/NexaMachine.app.zip ]; then
+            (cd release && sha256sum "$(basename "$pkg")" NexaMachine.app.zip > SHA256SUMS)
+          else
+            (cd release && sha256sum "$(basename "$pkg")" > SHA256SUMS)
+          fi
           printf 'NexaMachine\nRef: %s\nCommit: %s\nPlatform: %s\n' '${{ github.ref_name }}' '${{ github.sha }}' '${{ runner.os }}' > release/BUILDINFO.txt
       - name: Generate release metadata (Windows)
         if: runner.os == 'Windows'
