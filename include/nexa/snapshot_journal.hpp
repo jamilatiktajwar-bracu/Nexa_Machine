@@ -310,9 +310,11 @@ inline void recoverCoordinator(const std::filesystem::path& journal) {
         writeJournal(journalPath, JournalPhase::Committed, entries);
     }
     for (const auto& sidecar : sidecars) {
+        std::filesystem::remove(siblingPathWithSuffix(sidecar, ".tmp"));
         std::filesystem::remove(sidecar);
         syncDirectory(sidecar.parent_path());
     }
+    std::filesystem::remove(siblingPathWithSuffix(journalPath, ".tmp"));
     for (const auto& e : entries) {
         std::filesystem::remove(e.backup);
         syncDirectory(e.backup.parent_path());
@@ -392,6 +394,8 @@ inline std::vector<JournalEntry> prepareGroup(
 
     const auto coordinatorTemp = siblingPathWithSuffix(coordinatorPath, ".tmp");
     const auto linksTemp = siblingPathWithSuffix(linksFile, ".tmp");
+    if (std::filesystem::exists(coordinatorTemp) || std::filesystem::exists(linksTemp))
+        throw std::runtime_error("Stale snapshot journal staging files require recovery or inspection");
     if (coordinatorPath == linksFile || coordinatorPath == linksTemp ||
         coordinatorTemp == linksFile || coordinatorTemp == linksTemp)
         throw std::runtime_error("Snapshot coordinator path collides with its link list");
@@ -499,6 +503,8 @@ inline std::vector<JournalEntry> prepare(const std::filesystem::path& journal,
     validateJournalControlPaths(journalPath, entries);
     if (std::filesystem::exists(journalPath))
         throw std::runtime_error("An earlier snapshot transaction still requires recovery");
+    if (std::filesystem::exists(siblingPathWithSuffix(journalPath, ".tmp")))
+        throw std::runtime_error("A stale snapshot journal temp file requires inspection");
     for (const auto& entry : entries) {
         if (!std::filesystem::exists(entry.target))
             throw std::runtime_error("Snapshot transaction target is missing: " + entry.target.string());
