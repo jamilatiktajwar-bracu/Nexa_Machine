@@ -40,6 +40,13 @@ jobs:
           target: desktop
           arch: win64_msvc2022_64
           cache: true
+      - name: Prepare vcpkg binary cache directory (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cacheDir = Join-Path $env:RUNNER_TEMP 'vcpkg-binary-cache'
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$cacheDir" >> $env:GITHUB_ENV
       - name: Cache vcpkg binary packages (Windows)
         if: runner.os == 'Windows'
         uses: actions/cache@v6
@@ -51,8 +58,6 @@ jobs:
       - name: Install OpenSSL (Windows)
         if: runner.os == 'Windows'
         run: vcpkg install openssl:x64-windows
-        env:
-          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-binary-cache
       - name: Configure Linux
         if: runner.os == 'Linux'
         run: cmake -S . -B build -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=ON -DNEXA_REQUIRE_GUI=ON
