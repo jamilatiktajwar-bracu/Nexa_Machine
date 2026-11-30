@@ -17,7 +17,11 @@ std::uint32_t NexaKernel::spawn(const std::string& name,const Executable& image)
     if(name.empty()) throw std::invalid_argument("Process name cannot be empty");
     if(image.code.empty()||image.entryPoint>=image.code.size()||image.code.size()>65536/3) throw std::invalid_argument("Invalid process executable");
     const auto pid=nextPid_++;
-    Process p{ProcessInfo{pid,name,ProcessState::Ready,0,{}},VM(ramBytes_)};
+    ProcessInfo processInfo{};
+    processInfo.pid = pid;
+    processInfo.name = name;
+    processInfo.state = ProcessState::Ready;
+    Process p{processInfo, VM(ramBytes_), {}, {}, {}, {}, 1, {}, {}, {}, {}, false, 0};
     p.machine.loadProgram(image.code);
     p.machine.setProgramCounter(image.entryPoint);
     p.machine.setSyscallHandler([this,pid](std::uint8_t service,std::uint8_t argument) {
