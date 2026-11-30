@@ -105,7 +105,7 @@ int main() {
         8 + 3 * sizeof(std::uint32_t) + 2 * sizeof(std::uint8_t) +
         2 * sizeof(std::uint64_t) + 2 * sizeof(std::uint8_t) +
         keyboard.ramSize() + nexa::VM::ScreenWidth * nexa::VM::ScreenHeight +
-        keyboard.program().size() * (sizeof(nexa::Opcode) + sizeof(std::uint8_t)) +
+        keyboard.program().size() * (sizeof(nexa::Opcode) + sizeof(std::uint16_t)) +
         keyboard.stackDepth() * sizeof(std::uint16_t) + sizeof(std::uint64_t);
     {
         std::fstream fixture(oversizedKeyboardPath,
