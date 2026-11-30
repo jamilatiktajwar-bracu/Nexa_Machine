@@ -168,6 +168,32 @@ int runJournalTests(int argc, char** argv) {
     }
     fs::remove(unicodeFlushPath);
 
+    // A direct (non-coordinated) journal must validate the complete
+    // rollback image before modifying the target. Corruption is recoverable:
+    // repairing the backup allows the same journal to complete rollback.
+    const auto integrityTarget = root / "integrity-target.img";
+    const auto integrityBackup = root / "integrity-target.rollback";
+    const auto integrityJournal = root / "integrity-target.journal";
+    write(integrityTarget, "integrity-original");
+    (void)nexa::snapshot::prepare(integrityJournal, {{integrityTarget, integrityBackup}});
+    write(integrityTarget, "integrity-mutated");
+    write(integrityBackup, "tampered-rollback-image");
+    bool integrityRejected = false;
+    try { nexa::snapshot::recover(integrityJournal); }
+    catch (const std::runtime_error&) { integrityRejected = true; }
+    if (!integrityRejected || read(integrityTarget) != "integrity-mutated" ||
+        !fs::exists(integrityJournal) || !fs::exists(integrityBackup)) {
+        std::cerr << "direct journal recovery modified data with a corrupt backup\n";
+        return 1;
+    }
+    write(integrityBackup, "integrity-original");
+    nexa::snapshot::recover(integrityJournal);
+    if (read(integrityTarget) != "integrity-original" ||
+        fs::exists(integrityJournal) || fs::exists(integrityBackup)) {
+        std::cerr << "direct journal did not recover after backup repair\n";
+        return 1;
+    }
+
     for (const std::string phase : {"after-disk-replacement", "after-vm-load"}) {
         write(target, "pre-crash-placeholder");
         const int status = nexa_test::runChildProcess(argv[0], {"--crash-child", phase});
