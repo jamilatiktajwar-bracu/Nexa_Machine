@@ -34,6 +34,9 @@ void VM::saveState(const std::string& path) const {
         throw std::logic_error("Cannot snapshot while a syscall callback or instruction retry is active");
 
     constexpr std::uint64_t MaxKeyboardSnapshotBytes = 1024 * 1024;
+    constexpr std::uint64_t MaxConsoleSnapshotBytes = 16 * 1024 * 1024;
+    if (deviceOutput_.size() > MaxConsoleSnapshotBytes)
+        throw std::runtime_error("Console output is too large to snapshot");
     constexpr std::uint32_t MaxSnapshotBreakpoints = 65536;
 
     std::ofstream out(path, std::ios::binary);
@@ -119,6 +122,7 @@ void VM::saveState(const std::string& path) const {
 
 void VM::loadState(const std::string& path) {
     constexpr std::uint64_t MaxKeyboardSnapshotBytes = 1024 * 1024;
+    constexpr std::uint64_t MaxConsoleSnapshotBytes = 16 * 1024 * 1024;
     constexpr std::uint32_t MaxSnapshotBreakpoints = 65536;
     constexpr std::uint32_t MaxSnapshotInterruptVectors = 256;
 
@@ -184,7 +188,8 @@ void VM::loadState(const std::string& path) {
     if (hasSerializedOutput) {
         std::uint64_t outputSize = 0;
         get(outputSize);
-        if (outputSize > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()) ||
+        if (outputSize > MaxConsoleSnapshotBytes ||
+            outputSize > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()) ||
             outputSize > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
             throw std::runtime_error("Invalid console output size in state");
         newDeviceOutput.resize(static_cast<std::size_t>(outputSize));
@@ -262,6 +267,8 @@ void VM::loadState(const std::string& path) {
     char extra = 0;
     if (in.read(&extra, 1))
         throw std::runtime_error("Unexpected trailing state data");
+    if (!in.eof())
+        throw std::runtime_error("Failed reading state file");
 
     // Do not mutate the live VM until the entire file has passed validation.
     ram_ = std::move(newRam);

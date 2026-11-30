@@ -74,6 +74,46 @@ int main() {
     assert(!restoredKeyboard.stepInstruction());
     assert(restoredKeyboard.deviceOutput() == "K");
     restoredKeyboard.saveState(keyboardV4Path.string());
+
+    // Reject oversized console output before allocating from an untrusted state header.
+    const auto oversizedOutputPath = std::filesystem::temp_directory_path() / "nexa-state-v5-oversized-output.vm";
+    std::filesystem::copy_file(keyboardV4Path, oversizedOutputPath,
+        std::filesystem::copy_options::overwrite_existing);
+    constexpr std::uint64_t MaxConsoleOutputBytes = 16 * 1024 * 1024;
+    const std::uint64_t outputSizeOffset =
+        8 + 3 * sizeof(std::uint32_t) + 2 * sizeof(std::uint8_t) +
+        2 * sizeof(std::uint64_t) + 2 * sizeof(std::uint8_t) +
+        restoredKeyboard.ramSize() + nexa::VM::ScreenWidth * nexa::VM::ScreenHeight +
+        restoredKeyboard.programSize() * (sizeof(nexa::Opcode) + sizeof(std::uint16_t)) +
+        restoredKeyboard.stackDepth() * sizeof(std::uint16_t);
+    {
+        std::fstream fixture(oversizedOutputPath,
+            std::ios::in | std::ios::out | std::ios::binary);
+        assert(fixture);
+        fixture.seekp(static_cast<std::streamoff>(outputSizeOffset));
+        const std::uint64_t oversizedOutput = MaxConsoleOutputBytes + 1;
+        fixture.write(reinterpret_cast<const char*>(&oversizedOutput), sizeof(oversizedOutput));
+        fixture.flush();
+        assert(fixture);
+    }
+    nexa::VM protectedOutputVm(1024);
+    protectedOutputVm.loadProgram({
+        {nexa::Opcode::LoadImmediate, 61},
+        {nexa::Opcode::Halt, 0}
+    });
+    protectedOutputVm.writeMemory(10, 0x4c);
+    bool rejectedOversizedOutput = false;
+    try {
+        protectedOutputVm.loadState(oversizedOutputPath.string());
+    } catch (const std::runtime_error&) {
+        rejectedOversizedOutput = true;
+    }
+    assert(rejectedOversizedOutput);
+    assert(protectedOutputVm.programCounter() == 0);
+    assert(protectedOutputVm.readMemory(10) == 0x4c);
+    assert(protectedOutputVm.programSize() == 2);
+    assert(!protectedOutputVm.halted());
+
     const auto keyboardV5Size = std::filesystem::file_size(keyboardV4Path);
     constexpr std::uint64_t V5ExtendedTrailerBytes =
         sizeof(std::uint64_t) + 7 * sizeof(std::uint8_t) +
@@ -301,5 +341,6 @@ int main() {
     std::remove(retryPath.string().c_str());
     std::remove(transactionalPath.string().c_str());
     std::remove(oversizedKeyboardPath.string().c_str());
+    std::remove(oversizedOutputPath.string().c_str());
     return 0;
 }
