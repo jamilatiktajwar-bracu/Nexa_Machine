@@ -105,7 +105,7 @@ int main() {
         8 + 3 * sizeof(std::uint32_t) + 2 * sizeof(std::uint8_t) +
         2 * sizeof(std::uint64_t) + 2 * sizeof(std::uint8_t) +
         keyboard.ramSize() + nexa::VM::ScreenWidth * nexa::VM::ScreenHeight +
-        keyboard.program().size() * (sizeof(nexa::Opcode) + sizeof(std::uint16_t)) +
+        keyboard.programSize() * (sizeof(nexa::Opcode) + sizeof(std::uint16_t)) +
         keyboard.stackDepth() * sizeof(std::uint16_t) + sizeof(std::uint64_t);
     {
         std::fstream fixture(oversizedKeyboardPath,
@@ -132,7 +132,7 @@ int main() {
     assert(rejectedOversizedQueue);
     assert(protectedVm.programCounter() == 0);
     assert(protectedVm.readMemory(9) == 0x6b);
-    assert(protectedVm.program().size() == 2);
+    assert(protectedVm.programSize() == 2);
     assert(!protectedVm.halted());
 
     // Preserve interrupt vectors and the in-flight interrupt return stack.
@@ -260,7 +260,7 @@ int main() {
     assert(rejectedCorruptState);
     assert(live.programCounter() == 0);
     assert(live.readMemory(22) == 0x5a);
-    assert(live.program().size() == 2);
+    assert(live.programSize() == 2);
     assert(!live.halted());
 
     // NEXAST04 remains readable and defaults v5-only runtime fields.
