@@ -138,14 +138,32 @@ int runJournalTests(int argc, char** argv) {
     // journal to reach rollback or cleanup code.
     const auto parserJournal = root / "parser-validation.journal";
     const std::vector<std::string> malformedJournals{
-        "WRONG_MAGIC 1\\nPREPARED\\n0\\n",
-        "NEXA_SNAPSHOT_JOURNAL 2\\nPREPARED\\n0\\n",
-        "NEXA_SNAPSHOT_JOURNAL 1\\nROLLBACK\\n0\\n",
-        "NEXA_SNAPSHOT_JOURNAL 1\\nPREPARED\\n1025\\n",
-        "NEXA_SNAPSHOT_JOURNAL 1\\nPREPARED\\n1\\n\\"unterminated-target\\" \\n",
-        "NEXA_SNAPSHOT_JOURNAL 1\\nCOMMITTED\\n0\\ntrailing-data\\n"
-    };
-    for (const auto& malformed : malformedJournals) {
+        R"(WRONG_MAGIC 1
+PREPARED
+0
+)",
+        R"(NEXA_SNAPSHOT_JOURNAL 2
+PREPARED
+0
+)",
+        R"(NEXA_SNAPSHOT_JOURNAL 1
+ROLLBACK
+0
+)",
+        R"(NEXA_SNAPSHOT_JOURNAL 1
+PREPARED
+1025
+)",
+        R"(NEXA_SNAPSHOT_JOURNAL 1
+PREPARED
+1
+"unterminated-target" )",
+        R"(NEXA_SNAPSHOT_JOURNAL 1
+COMMITTED
+0
+trailing-data
+)"
+    };    for (const auto& malformed : malformedJournals) {
         write(parserJournal, malformed);
         bool parserRejected = false;
         try {
