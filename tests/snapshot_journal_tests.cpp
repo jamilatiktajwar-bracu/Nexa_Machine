@@ -323,6 +323,48 @@ const int expectedPublicationStatus = 86;
     write(backupB,"disk-b-corruption-original");
     nexa::snapshot::recover(sidecarA);
 
+    // A truncated or tampered sidecar list must be rejected before rollback
+    // touches any disk, even when the rollback images themselves are intact.
+    write(diskA, "sidecar-a-original");
+    write(diskB, "sidecar-b-original");
+    nexa::snapshot::prepareGroup(coordinator, {
+        {sidecarA, {diskA, backupA}}, {sidecarB, {diskB, backupB}}
+    });
+    write(diskA, "sidecar-a-mutated");
+    write(diskB, "sidecar-b-mutated");
+    nexa::snapshot::syncFile(diskA);
+    nexa::snapshot::syncFile(diskB);
+    const auto coordinatedLinks = nexa::snapshot::siblingPathWithSuffix(coordinator, ".links");
+    {
+        std::ofstream links(coordinatedLinks, std::ios::trunc);
+        links << std::quoted(sidecarA.string()) << '\n'; // Intentionally omit disk B.
+        links.flush();
+        if (!links) throw std::runtime_error("Could not write corrupt sidecar fixture");
+    }
+    bool sidecarSetRejected = false;
+    try { nexa::snapshot::recover(sidecarA); }
+    catch (const std::runtime_error&) { sidecarSetRejected = true; }
+    if (!sidecarSetRejected || read(diskA) != "sidecar-a-mutated" ||
+        read(diskB) != "sidecar-b-mutated" ||
+        !fs::exists(backupA) || !fs::exists(backupB)) {
+        std::cerr << "incomplete sidecar list was not rejected before disk mutation\n";
+        return 1;
+    }
+    {
+        std::ofstream links(coordinatedLinks, std::ios::trunc);
+        links << std::quoted(sidecarA.string()) << '\n'
+              << std::quoted(sidecarB.string()) << '\n';
+        links.flush();
+        if (!links) throw std::runtime_error("Could not restore sidecar fixture");
+    }
+    nexa::snapshot::recover(sidecarB);
+    if (read(diskA) != "sidecar-a-original" ||
+        read(diskB) != "sidecar-b-original" ||
+        fs::exists(coordinator) || fs::exists(backupA) || fs::exists(backupB)) {
+        std::cerr << "validated sidecar recovery did not restore every disk\n";
+        return 1;
+    }
+
     // Exercise a real child process crash halfway through coordinated restore.
     write(diskA,"disk-a-process-original");
     write(diskB,"disk-b-process-original");
