@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased] — Cross-platform recovery and CI hardening
+- Make the Android emulator lifecycle smoke prove a fresh successful `ON_STOP` snapshot commit using both its log marker and the `NEXA_BUNDLE 2` manifest.
+- Verify staged and extracted Linux TGZ packages by launching the bundled GUI under Xvfb, not only checking that the executable is present.
+- Bundle the Linux Qt GUI with app-local Qt6 Widgets/Gui/Core libraries and the xcb platform plugin; launch through an app-relative wrapper without rewriting distro plugin RPATHs.
 - Commit the Android VM+disk snapshot synchronously from the `ON_STOP` lifecycle callback (offloading disk work to `Dispatchers.IO` while awaiting completion) so the process cannot be frozen before the durable manifest is published.
 - Reject VM-state saves during active privileged host syscall callbacks or pending instruction retries; the callback continuation is not part of a portable snapshot.
 - Introduced `NEXAST05` VM snapshots for queued keyboard input, graphics cursor/color, breakpoints, watchpoints, interrupt vectors/stack, privilege mode, and instruction retry metadata; retained `NEXAST04` and `NEXAST03` read compatibility.

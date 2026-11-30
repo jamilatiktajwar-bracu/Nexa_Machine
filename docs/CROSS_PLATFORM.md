@@ -17,7 +17,7 @@ Nexa is intended to be usable on **Windows, macOS, Linux, iOS/iPadOS, and Androi
 |---|---|---|
 | Windows 10/11 x64 | CLI + Qt desktop, native file dialogs, keyboard/mouse | CMake/MSVC; installer or MSIX later |
 | macOS (Apple Silicon + Intel where practical) | CLI + Qt desktop, native windowing | CMake/Apple Clang; signed/notarized DMG later |
-| Linux x86_64 (and ARM64) | CLI + Qt desktop, distro-friendly | CMake/GCC/Clang; AppImage/Flatpak/deb later |
+| Linux x86_64 (and ARM64) | CLI + Qt desktop, distro-friendly | CMake/GCC/Clang; TGZ bundles Qt6 GUI libraries and xcb plugin while host X11/graphics/ICU dependencies remain system prerequisites; AppImage/Flatpak/deb later |
 | iOS/iPadOS | SwiftUI VM editor and constrained simulator with sandbox disk import, attach/detach, and VM-plus-disk snapshots | Xcode + native SwiftUI shell over the C++ core through the C ABI; signing and store delivery remain separate |
 | Android | Jetpack Compose VM editor and constrained simulator with Storage Access Framework disk import, attach/detach, and VM-plus-disk snapshots | Gradle + Android NDK/JNI over the C++ core; signed APK/AAB delivery remains separate |
 

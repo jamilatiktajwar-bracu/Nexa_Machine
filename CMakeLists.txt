@@ -123,13 +123,110 @@ if(NEXA_BUILD_GUI)
   add_executable(nexa_gui src/gui.cpp src/session_gui.cpp src/config.cpp src/workspace.cpp src/virtual_disk.cpp)
   target_include_directories(nexa_gui PRIVATE include)
   target_link_libraries(nexa_gui PRIVATE Qt6::Widgets nexa_vm_core)
-  install(TARGETS nexa_gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-  # Qt's generated deployment script is supported on Windows/macOS.
-  # Linux packages rely on distribution-provided Qt6 runtime dependencies:
-  # the generic script can fail rewriting RPATH on distro plugin ELF files.
-  if(WIN32 OR APPLE)
-   qt_generate_deploy_app_script(TARGET nexa_gui OUTPUT_SCRIPT NEXA_QT_DEPLOY_SCRIPT NO_UNSUPPORTED_PLATFORM_ERROR)
-   install(SCRIPT ${NEXA_QT_DEPLOY_SCRIPT})
+
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+   # Keep distro Qt plugin ELF files untouched: their RPATH is owned by the
+   # distribution and CMake's generic Qt deployment script may try to rewrite it.
+   # Instead, copy the Qt6 shared libraries into an app-local directory and use
+   # a small launcher to provide runtime/library/plugin search paths.
+   set(NEXA_GUI_LIBEXEC_DIR "${CMAKE_INSTALL_LIBEXECDIR}/nexa_machine")
+   set(NEXA_QT_BUNDLE_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/nexa/qt")
+
+   get_target_property(_nexa_qt_core_location Qt6::Core IMPORTED_LOCATION)
+   if(NOT _nexa_qt_core_location)
+    foreach(_qt_config RELEASE RELWITHDEBINFO MINSIZEREL DEBUG NOCONFIG)
+     get_target_property(_nexa_qt_core_location Qt6::Core "IMPORTED_LOCATION_${_qt_config}")
+     if(_nexa_qt_core_location)
+      break()
+     endif()
+    endforeach()
+   endif()
+   set(_nexa_qt_plugin_hints
+    "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/qt6/plugins/platforms"
+    "/usr/lib/qt6/plugins/platforms")
+   if(_nexa_qt_core_location)
+    get_filename_component(_nexa_qt_libdir "${_nexa_qt_core_location}" DIRECTORY)
+    list(PREPEND _nexa_qt_plugin_hints
+     "${_nexa_qt_libdir}/qt6/plugins/platforms"
+     "${_nexa_qt_libdir}/../qt6/plugins/platforms")
+   endif()
+   foreach(_qt_plugin_prefix QT6_INSTALL_PREFIX QT_INSTALL_PREFIX)
+    foreach(_qt_plugin_dir QT6_INSTALL_PLUGINS QT_INSTALL_PLUGINS)
+     if(DEFINED ${_qt_plugin_prefix} AND DEFINED ${_qt_plugin_dir})
+      if(IS_ABSOLUTE "${${_qt_plugin_dir}}")
+       list(PREPEND _nexa_qt_plugin_hints "${${_qt_plugin_dir}}/platforms")
+      else()
+       list(PREPEND _nexa_qt_plugin_hints "${${_qt_plugin_prefix}}/${${_qt_plugin_dir}}/platforms")
+      endif()
+     endif()
+    endforeach()
+   endforeach()
+   find_file(NEXA_QT_XCB_PLUGIN NAMES libqxcb.so HINTS ${_nexa_qt_plugin_hints})
+   if(NOT NEXA_QT_XCB_PLUGIN)
+    message(FATAL_ERROR "Qt6 xcb platform plugin (libqxcb.so) was not found; cannot create a runnable Linux GUI package")
+   endif()
+   if(NOT _nexa_qt_libdir)
+    get_filename_component(_nexa_qt_plugin_platform_dir "${NEXA_QT_XCB_PLUGIN}" DIRECTORY)
+    get_filename_component(_nexa_qt_libdir "${_nexa_qt_plugin_platform_dir}/../../.." ABSOLUTE)
+   endif()
+
+   configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/nexa_gui-launcher.sh.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/nexa_gui-launcher.sh"
+    @ONLY
+   )
+   install(TARGETS nexa_gui RUNTIME DESTINATION "${NEXA_GUI_LIBEXEC_DIR}")
+   install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/nexa_gui-launcher.sh"
+    DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME nexa_gui)
+
+   # This code runs after the executable is installed. It resolves the GUI and
+   # xcb plugin dependency trees, then copies only Qt6 libraries; system X11,
+   # graphics, ICU, and libc dependencies remain normal host prerequisites.
+   set(_nexa_qt_install_code [=[
+set(_nexa_prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+set(_nexa_gui "${_nexa_prefix}/@NEXA_GUI_LIBEXEC_DIR@/nexa_gui")
+set(_nexa_qt_bundle "${_nexa_prefix}/@NEXA_QT_BUNDLE_INSTALL_DIR@")
+set(_nexa_qt_source_dir "@_nexa_qt_libdir@")
+set(_nexa_xcb_plugin "@NEXA_QT_XCB_PLUGIN@")
+if(NOT EXISTS "${_nexa_gui}" OR NOT EXISTS "${_nexa_xcb_plugin}")
+ message(FATAL_ERROR "Nexa Linux Qt deployment input is missing")
+endif()
+file(MAKE_DIRECTORY "${_nexa_qt_bundle}" "${_nexa_qt_bundle}/plugins/platforms")
+file(COPY "${_nexa_xcb_plugin}" DESTINATION "${_nexa_qt_bundle}/plugins/platforms" FOLLOW_SYMLINK_CHAIN)
+file(GET_RUNTIME_DEPENDENCIES
+ EXECUTABLES "${_nexa_gui}"
+ LIBRARIES "${_nexa_xcb_plugin}"
+ DIRECTORIES "${_nexa_qt_source_dir}"
+ RESOLVED_DEPENDENCIES_VAR _nexa_qt_resolved
+ UNRESOLVED_DEPENDENCIES_VAR _nexa_qt_unresolved
+ CONFLICTING_DEPENDENCIES_PREFIX _nexa_qt_conflicts
+)
+foreach(_nexa_dependency IN LISTS _nexa_qt_resolved)
+ get_filename_component(_nexa_dependency_name "${_nexa_dependency}" NAME)
+ if(_nexa_dependency_name MATCHES "^libQt6.*\\.so(\\..*)?$")
+  file(COPY "${_nexa_dependency}" DESTINATION "${_nexa_qt_bundle}" FOLLOW_SYMLINK_CHAIN)
+ endif()
+endforeach()
+foreach(_nexa_missing IN LISTS _nexa_qt_unresolved)
+ if(_nexa_missing MATCHES "^libQt6")
+  message(FATAL_ERROR "Unresolved Qt runtime dependency while installing Nexa: ${_nexa_missing}")
+ endif()
+endforeach()
+file(GLOB _nexa_required_widgets "${_nexa_qt_bundle}/libQt6Widgets.so*")
+file(GLOB _nexa_required_gui "${_nexa_qt_bundle}/libQt6Gui.so*")
+file(GLOB _nexa_required_core "${_nexa_qt_bundle}/libQt6Core.so*")
+if(NOT _nexa_required_widgets OR NOT _nexa_required_gui OR NOT _nexa_required_core)
+ message(FATAL_ERROR "Nexa Linux Qt bundle is incomplete (Widgets/Gui/Core libraries missing)")
+endif()
+]=])
+   string(CONFIGURE "${_nexa_qt_install_code}" _nexa_qt_install_code @ONLY)
+   install(CODE "${_nexa_qt_install_code}")
+  else()
+   install(TARGETS nexa_gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+   if(WIN32 OR APPLE)
+    qt_generate_deploy_app_script(TARGET nexa_gui OUTPUT_SCRIPT NEXA_QT_DEPLOY_SCRIPT NO_UNSUPPORTED_PLATFORM_ERROR)
+    install(SCRIPT ${NEXA_QT_DEPLOY_SCRIPT})
+   endif()
   endif()
  elseif(NEXA_REQUIRE_GUI)
   message(FATAL_ERROR "NEXA_REQUIRE_GUI is ON but Qt6 Widgets was not found")

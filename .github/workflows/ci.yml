@@ -111,16 +111,659 @@ jobs:
         run: |
           test -x install-root/bin/nexa || test -f install-root/bin/nexa.exe
           test -f install-root/bin/nexa_gui || test -f install-root/bin/nexa_gui.exe
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            test -x install-root/bin/nexa_gui
+            find install-root -type f -path '*/nexa_machine/nexa_gui' -print -quit | grep -q .
+            find install-root -type f -path '*/nexa/qt/libQt6Widgets.so*' -print -quit | grep -q .
+            find install-root -path '*/nexa/qt/plugins/platforms/libqxcb.so' -print -quit | grep -q .
+            xvfb-run -a bash -c 'set +e; timeout 8s "$1"; code=$?; test "$code" -eq 124 -o "$code" -eq 0' _ "$PWD/install-root/bin/nexa_gui"
+          fi
       - name: Package
         run: cpack --config build/CPackConfig.cmake -B release
       - name: Verify Unix package archive
         if: runner.os != 'Windows'
         shell: bash
         run: |
+          set -euo pipefail
           pkg="$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
           test -n "$pkg"
           tar -tzf "$pkg" | grep -E '(^|/)bin/nexa_gui$'
           tar -tzf "$pkg" | grep -E '(^|/)bin/nexa$'
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            package_root="$(mktemp -d)"
+            trap 'rm -rf "$package_root"' EXIT
+            tar -xzf "$pkg" -C "$package_root"
+            extracted="$(find "$package_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+            test -x "$extracted/bin/nexa_gui"
+            find "$extracted" -type f -path '*/nexa_machine/nexa_gui' -print -quit | grep -q .
+            find "$extracted" -type f -path '*/nexa/qt/libQt6Widgets.so*' -print -quit | grep -q .
+            find "$extracted" -path '*/nexa/qt/plugins/platforms/libqxcb.so' -print -quit | grep -q .
+            xvfb-run -a bash -c 'set +e; timeout 8s "$1"; code=$?; test "$code" -eq 124 -o "$code" -eq 0' _ "$extracted/bin/nexa_gui"
+          fi
+      - name: Verify Windows package archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pkg = Get-ChildItem release -Filter *.zip | Select-Object -First 1
+          if (-not $pkg) { throw 'ZIP package not found' }
+          $items = tar -tf $pkg.FullName
+          if (-not ($items | Select-String 'bin/nexa_gui.exe')) { throw 'GUI executable missing' }
+          if (-not ($items | Select-String 'bin/nexa.exe')) { throw 'CLI executable missing' }
+      - name: Generate release metadata (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          pkg=$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)
+          (cd release && sha256sum "$(basename "$pkg")" > SHA256SUMS)
+          printf 'NexaMachine\nRef: %s\nCommit: %s\nPlatform: %s\n' '${{ github.ref_name }}' '${{ github.sha }}' '${{ runner.os }}' > release/BUILDINFO.txt
+      - name: Generate release metadata (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pkg = Get-ChildItem release -Filter *.zip | Select-Object -First 1
+          (Get-FileHash $pkg.FullName -Algorithm SHA256).Hash + '  ' + $pkg.Name | Out-File release/SHA256SUMS -Encoding ascii
+          "NexaMachine`nRef: ${{ github.ref_name }}`nCommit: ${{ github.sha }}`nPlatform: Windows" | Out-File release/BUILDINFO.txt -Encoding utf8
+      - name: Verify release checksum (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check SHA256SUMS)
+          grep -F '${{ github.sha }}' release/BUILDINFO.txt
+      - name: Verify release checksum (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $line = Get-Content release/SHA256SUMS
+          $parts = $line -split '\s+', 2
+          if ($parts.Count -ne 2) { throw 'Malformed SHA256SUMS entry' }
+          $actual = (Get-FileHash (Join-Path release $parts[1]) -Algorithm SHA256).Hash
+          if ($actual -ne $parts[0]) { throw 'Windows package checksum verification failed' }
+          if (-not (Get-Content release/BUILDINFO.txt -Raw).Contains('${{ github.sha }}')) { throw 'BUILDINFO commit does not match workflow SHA' }
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-desktop-${{ runner.os }}
+          path: release/*
+      - name: CLI install smoke (Unix)
+        if: runner.os != 'Windows'
+        run: ./install-root/bin/nexa
+      - name: CLI install smoke (Windows)
+        if: runner.os == 'Windows'
+        run: .\\install-root\\bin\\nexa.exe
+  mobile:
+    timeout-minutes: 75
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Android SDK/NDK setup
+        shell: bash
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          test -n "$SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses
+          license_status=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$license_status" -eq 0
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'emulator' 'platform-tools' 'system-images;android-34;default;x86_64'
+      - name: Build Android native core
+        run: cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DNEXA_BUILD_HOST_TOOLS=OFF -DNEXA_BUILD_GUI=OFF -DBUILD_TESTING=OFF && cmake --build build-android --config Release --parallel
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Gradle
+        run: curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip && unzip -q /tmp/gradle.zip -d /tmp && echo /tmp/gradle-8.9/bin >> "$GITHUB_PATH"
+      - name: Build Android debug APK
+        run: gradle -p mobile/android assembleDebug
+      - name: Generate and verify Android APK checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile/android/app/build/outputs/apk/debug
+          sha256sum app-debug.apk > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-android-debug-apk
+          path: |
+            mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            mobile/android/app/build/outputs/apk/debug/SHA256SUMS
+      - name: Android instrumented tests
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data
+          emulator-boot-timeout: 900
+          cores: 4
+          ram-size: 4096
+          heap-size: 512
+          disable-animations: true
+          script: bash .github/scripts/android-emulator-recovery.sh
+      - name: Upload Android emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-android-emulator-diagnostics
+          path: |
+            mobile/android/app/build/nexa-ci-diagnostics/**
+            mobile/android/app/build/reports/androidTests/connected/**
+            mobile/android/app/build/outputs/androidTest-results/connected/**
+          if-no-files-found: warn
+
+  ios-simulator:
+    timeout-minutes: 60
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build iOS VM core
+        run: cmake -S . -B build-ios -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DNEXA_BUILD_HOST_TOOLS=OFF -DNEXA_BUILD_GUI=OFF -DBUILD_TESTING=OFF && cmake --build build-ios --config Release --parallel
+      - name: Initialize and verify iOS Simulator runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Prime CoreSimulator before any platform download/check. This avoids
+          # an intermittent CoreSimulator connection failure on hosted macOS.
+          xcrun simctl list >/dev/null
+          xcrun simctl list runtimes
+          RUNTIME_COUNT="$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; print(sum(1 for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("name", "").startswith("iOS ")))')"
+          test "$RUNTIME_COUNT" -gt 0 || { echo 'No available iOS Simulator runtime on this runner' >&2; exit 1; }
+      - name: Build SwiftUI simulator app
+        run: cd mobile/ios && xcodegen generate && xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios-app -configuration Debug CODE_SIGNING_ALLOWED=NO build && ditto -c -k --sequesterRsrc --keepParent build-ios-app/Build/Products/Debug-iphonesimulator/NexaMachine.app nexa-ios-simulator.zip
+      - name: Generate and verify iOS simulator archive checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile/ios
+          shasum -a 256 nexa-ios-simulator.zip > SHA256SUMS
+          shasum -a 256 --check SHA256SUMS
+      - name: iOS app termination and relaunch recovery tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUNTIME_ID="$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; items=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("name", "").startswith("iOS ")]; items.sort(key=lambda r: tuple(int(p) for p in r["version"].split(".")), reverse=True); print(items[0]["identifier"] if items else "")')"
+          DEVICE_TYPE="$(xcrun simctl list -j devicetypes | python3 -c 'import json,sys; items=[d for d in json.load(sys.stdin)["devicetypes"] if d.get("name", "").startswith("iPhone")]; print(items[0]["identifier"] if items else "")')"
+          test -n "$RUNTIME_ID" || { echo 'No installed iOS simulator runtime after download' >&2; exit 1; }
+          test -n "$DEVICE_TYPE" || { echo 'No iPhone simulator device type is available' >&2; exit 1; }
+          DEVICE_ID="$(xcrun simctl create Nexa-CI-iPhone "$DEVICE_TYPE" "$RUNTIME_ID")"
+          xcrun simctl boot "$DEVICE_ID"
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          cd mobile/ios
+          xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests -resultBundlePath NexaMachineUITests.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Upload simulator app and UI test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-ios-simulator-and-test-results
+          path: |
+            mobile/ios/nexa-ios-simulator.zip
+            mobile/ios/SHA256SUMS
+            mobile/ios/NexaMachineUITests.xcresult
+          if-no-files-found: warn
+  android-signed-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile
+    timeout-minutes: 75
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK, NDK and Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          test -n "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses
+          license_status=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$license_status" -eq 0
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          echo /tmp/gradle-8.9/bin >> "$GITHUB_PATH"
+      - name: Build and verify signed APK/AAB
+        shell: bash
+        env:
+          NEXA_ANDROID_KEYSTORE_BASE64: ${{ secrets.NEXA_ANDROID_KEYSTORE_BASE64 }}
+          NEXA_ANDROID_STORE_PASSWORD: ${{ secrets.NEXA_ANDROID_STORE_PASSWORD }}
+          NEXA_ANDROID_KEY_ALIAS: ${{ secrets.NEXA_ANDROID_KEY_ALIAS }}
+          NEXA_ANDROID_KEY_PASSWORD: ${{ secrets.NEXA_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${NEXA_ANDROID_KEYSTORE_BASE64:?Missing NEXA_ANDROID_KEYSTORE_BASE64 secret}"
+          : "${NEXA_ANDROID_STORE_PASSWORD:?Missing NEXA_ANDROID_STORE_PASSWORD secret}"
+          : "${NEXA_ANDROID_KEY_ALIAS:?Missing NEXA_ANDROID_KEY_ALIAS secret}"
+          : "${NEXA_ANDROID_KEY_PASSWORD:?Missing NEXA_ANDROID_KEY_PASSWORD secret}"
+          KEYSTORE_PATH="$RUNNER_TEMP/nexa-release-keystore.jks"
+          printf '%s' "$NEXA_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          export NEXA_ANDROID_KEYSTORE_PATH="$KEYSTORE_PATH"
+          gradle -p mobile/android bundleRelease assembleRelease
+          APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
+          AAB="mobile/android/app/build/outputs/bundle/release/app-release.aab"
+          test -s "$APK" && test -s "$AAB"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools/35.0.0" -type f -name apksigner -print -quit)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/android-apk-signature.txt"
+          jarsigner -verify -verbose -certs "$AAB"
+          mkdir -p release/android
+          cp "$APK" "$AAB" release/android/
+          (cd release/android && sha256sum app-release.apk app-release.aab > SHA256SUMS && sha256sum --check SHA256SUMS)
+          grep -q 'Signer' "$RUNNER_TEMP/android-apk-signature.txt"
+      - name: Upload signed Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-android-signed-apk-aab
+          path: release/android/*
+          if-no-files-found: error
+
+  ios-signed-archive:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile
+    timeout-minutes: 75
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Import Apple distribution certificate and provisioning profile
+        shell: bash
+        env:
+          NEXA_IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_BASE64 }}
+          NEXA_IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_PASSWORD }}
+          NEXA_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.NEXA_IOS_PROVISIONING_PROFILE_BASE64 }}
+          NEXA_IOS_TEAM_ID: ${{ secrets.NEXA_IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${NEXA_IOS_DISTRIBUTION_P12_BASE64:?Missing NEXA_IOS_DISTRIBUTION_P12_BASE64 secret}"
+          : "${NEXA_IOS_DISTRIBUTION_P12_PASSWORD:?Missing NEXA_IOS_DISTRIBUTION_P12_PASSWORD secret}"
+          : "${NEXA_IOS_PROVISIONING_PROFILE_BASE64:?Missing NEXA_IOS_PROVISIONING_PROFILE_BASE64 secret}"
+          : "${NEXA_IOS_TEAM_ID:?Missing NEXA_IOS_TEAM_ID secret}"
+          KEYCHAIN_PATH="$RUNNER_TEMP/nexa-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          echo "NEXA_IOS_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          printf '%s' "$NEXA_IOS_DISTRIBUTION_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/nexa-distribution.p12"
+          security import "$RUNNER_TEMP/nexa-distribution.p12" -k "$KEYCHAIN_PATH" -P "$NEXA_IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          printf '%s' "$NEXA_IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/nexa.mobileprovision"
+          security cms -D -i "$RUNNER_TEMP/nexa.mobileprovision" > "$RUNNER_TEMP/nexa-profile.plist"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/nexa-profile.plist")"
+          PROFILE_APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/nexa-profile.plist")"
+          if [ "$PROFILE_APP_ID" != "$NEXA_IOS_TEAM_ID.org.nexa.machine" ]; then
+            echo "Provisioning profile does not exactly match org.nexa.machine: $PROFILE_APP_ID" >&2
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/nexa.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          echo "NEXA_IOS_PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
+      - name: Archive and verify signed iOS app
+        shell: bash
+        env:
+          NEXA_IOS_TEAM_ID: ${{ secrets.NEXA_IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          cd mobile/ios
+          xcodegen generate
+          ARCHIVE_PATH="$RUNNER_TEMP/NexaMachine.xcarchive"
+          xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -destination 'generic/platform=iOS' -archivePath "$ARCHIVE_PATH" archive CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$NEXA_IOS_TEAM_ID" CODE_SIGN_IDENTITY='Apple Distribution' PROVISIONING_PROFILE_SPECIFIER="$NEXA_IOS_PROFILE_UUID"
+          APP_PATH="$ARCHIVE_PATH/Products/Applications/NexaMachine.app"
+          test -d "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -dv --verbose=4 "$APP_PATH" 2> "$RUNNER_TEMP/ios-signature.txt"
+          grep -F "TeamIdentifier=$NEXA_IOS_TEAM_ID" "$RUNNER_TEMP/ios-signature.txt"
+          mkdir -p "$GITHUB_WORKSPACE/release/ios"
+          ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE_PATH" "$GITHUB_WORKSPACE/release/ios/NexaMachine.xcarchive.zip"
+          cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
+          (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
+      - name: Upload signed iOS archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-ios-signed-xcarchive
+          path: release/ios/*
+          if-no-files-found: error
+      - name: Remove temporary signing keychain
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${NEXA_IOS_KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$NEXA_IOS_KEYCHAIN_PATH" || true
+          fi
+
+
+          tar -tzf "$pkg" | grep -E '(^|/)bin/nexa
+      - name: Verify Windows package archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pkg = Get-ChildItem release -Filter *.zip | Select-Object -First 1
+          if (-not $pkg) { throw 'ZIP package not found' }
+          $items = tar -tf $pkg.FullName
+          if (-not ($items | Select-String 'bin/nexa_gui.exe')) { throw 'GUI executable missing' }
+          if (-not ($items | Select-String 'bin/nexa.exe')) { throw 'CLI executable missing' }
+      - name: Generate release metadata (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          pkg=$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)
+          (cd release && sha256sum "$(basename "$pkg")" > SHA256SUMS)
+          printf 'NexaMachine\nRef: %s\nCommit: %s\nPlatform: %s\n' '${{ github.ref_name }}' '${{ github.sha }}' '${{ runner.os }}' > release/BUILDINFO.txt
+      - name: Generate release metadata (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pkg = Get-ChildItem release -Filter *.zip | Select-Object -First 1
+          (Get-FileHash $pkg.FullName -Algorithm SHA256).Hash + '  ' + $pkg.Name | Out-File release/SHA256SUMS -Encoding ascii
+          "NexaMachine`nRef: ${{ github.ref_name }}`nCommit: ${{ github.sha }}`nPlatform: Windows" | Out-File release/BUILDINFO.txt -Encoding utf8
+      - name: Verify release checksum (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check SHA256SUMS)
+          grep -F '${{ github.sha }}' release/BUILDINFO.txt
+      - name: Verify release checksum (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $line = Get-Content release/SHA256SUMS
+          $parts = $line -split '\s+', 2
+          if ($parts.Count -ne 2) { throw 'Malformed SHA256SUMS entry' }
+          $actual = (Get-FileHash (Join-Path release $parts[1]) -Algorithm SHA256).Hash
+          if ($actual -ne $parts[0]) { throw 'Windows package checksum verification failed' }
+          if (-not (Get-Content release/BUILDINFO.txt -Raw).Contains('${{ github.sha }}')) { throw 'BUILDINFO commit does not match workflow SHA' }
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-desktop-${{ runner.os }}
+          path: release/*
+      - name: CLI install smoke (Unix)
+        if: runner.os != 'Windows'
+        run: ./install-root/bin/nexa
+      - name: CLI install smoke (Windows)
+        if: runner.os == 'Windows'
+        run: .\\install-root\\bin\\nexa.exe
+  mobile:
+    timeout-minutes: 75
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Android SDK/NDK setup
+        shell: bash
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          test -n "$SDKMANAGER"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses
+          license_status=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$license_status" -eq 0
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'emulator' 'platform-tools' 'system-images;android-34;default;x86_64'
+      - name: Build Android native core
+        run: cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DNEXA_BUILD_HOST_TOOLS=OFF -DNEXA_BUILD_GUI=OFF -DBUILD_TESTING=OFF && cmake --build build-android --config Release --parallel
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Gradle
+        run: curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip && unzip -q /tmp/gradle.zip -d /tmp && echo /tmp/gradle-8.9/bin >> "$GITHUB_PATH"
+      - name: Build Android debug APK
+        run: gradle -p mobile/android assembleDebug
+      - name: Generate and verify Android APK checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile/android/app/build/outputs/apk/debug
+          sha256sum app-debug.apk > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-android-debug-apk
+          path: |
+            mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            mobile/android/app/build/outputs/apk/debug/SHA256SUMS
+      - name: Android instrumented tests
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data
+          emulator-boot-timeout: 900
+          cores: 4
+          ram-size: 4096
+          heap-size: 512
+          disable-animations: true
+          script: bash .github/scripts/android-emulator-recovery.sh
+      - name: Upload Android emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-android-emulator-diagnostics
+          path: |
+            mobile/android/app/build/nexa-ci-diagnostics/**
+            mobile/android/app/build/reports/androidTests/connected/**
+            mobile/android/app/build/outputs/androidTest-results/connected/**
+          if-no-files-found: warn
+
+  ios-simulator:
+    timeout-minutes: 60
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build iOS VM core
+        run: cmake -S . -B build-ios -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DNEXA_BUILD_HOST_TOOLS=OFF -DNEXA_BUILD_GUI=OFF -DBUILD_TESTING=OFF && cmake --build build-ios --config Release --parallel
+      - name: Initialize and verify iOS Simulator runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Prime CoreSimulator before any platform download/check. This avoids
+          # an intermittent CoreSimulator connection failure on hosted macOS.
+          xcrun simctl list >/dev/null
+          xcrun simctl list runtimes
+          RUNTIME_COUNT="$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; print(sum(1 for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("name", "").startswith("iOS ")))')"
+          test "$RUNTIME_COUNT" -gt 0 || { echo 'No available iOS Simulator runtime on this runner' >&2; exit 1; }
+      - name: Build SwiftUI simulator app
+        run: cd mobile/ios && xcodegen generate && xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios-app -configuration Debug CODE_SIGNING_ALLOWED=NO build && ditto -c -k --sequesterRsrc --keepParent build-ios-app/Build/Products/Debug-iphonesimulator/NexaMachine.app nexa-ios-simulator.zip
+      - name: Generate and verify iOS simulator archive checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile/ios
+          shasum -a 256 nexa-ios-simulator.zip > SHA256SUMS
+          shasum -a 256 --check SHA256SUMS
+      - name: iOS app termination and relaunch recovery tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUNTIME_ID="$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; items=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("name", "").startswith("iOS ")]; items.sort(key=lambda r: tuple(int(p) for p in r["version"].split(".")), reverse=True); print(items[0]["identifier"] if items else "")')"
+          DEVICE_TYPE="$(xcrun simctl list -j devicetypes | python3 -c 'import json,sys; items=[d for d in json.load(sys.stdin)["devicetypes"] if d.get("name", "").startswith("iPhone")]; print(items[0]["identifier"] if items else "")')"
+          test -n "$RUNTIME_ID" || { echo 'No installed iOS simulator runtime after download' >&2; exit 1; }
+          test -n "$DEVICE_TYPE" || { echo 'No iPhone simulator device type is available' >&2; exit 1; }
+          DEVICE_ID="$(xcrun simctl create Nexa-CI-iPhone "$DEVICE_TYPE" "$RUNTIME_ID")"
+          xcrun simctl boot "$DEVICE_ID"
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          cd mobile/ios
+          xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests -resultBundlePath NexaMachineUITests.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Upload simulator app and UI test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-ios-simulator-and-test-results
+          path: |
+            mobile/ios/nexa-ios-simulator.zip
+            mobile/ios/SHA256SUMS
+            mobile/ios/NexaMachineUITests.xcresult
+          if-no-files-found: warn
+  android-signed-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile
+    timeout-minutes: 75
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK, NDK and Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          test -n "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses
+          license_status=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$license_status" -eq 0
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          echo /tmp/gradle-8.9/bin >> "$GITHUB_PATH"
+      - name: Build and verify signed APK/AAB
+        shell: bash
+        env:
+          NEXA_ANDROID_KEYSTORE_BASE64: ${{ secrets.NEXA_ANDROID_KEYSTORE_BASE64 }}
+          NEXA_ANDROID_STORE_PASSWORD: ${{ secrets.NEXA_ANDROID_STORE_PASSWORD }}
+          NEXA_ANDROID_KEY_ALIAS: ${{ secrets.NEXA_ANDROID_KEY_ALIAS }}
+          NEXA_ANDROID_KEY_PASSWORD: ${{ secrets.NEXA_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${NEXA_ANDROID_KEYSTORE_BASE64:?Missing NEXA_ANDROID_KEYSTORE_BASE64 secret}"
+          : "${NEXA_ANDROID_STORE_PASSWORD:?Missing NEXA_ANDROID_STORE_PASSWORD secret}"
+          : "${NEXA_ANDROID_KEY_ALIAS:?Missing NEXA_ANDROID_KEY_ALIAS secret}"
+          : "${NEXA_ANDROID_KEY_PASSWORD:?Missing NEXA_ANDROID_KEY_PASSWORD secret}"
+          KEYSTORE_PATH="$RUNNER_TEMP/nexa-release-keystore.jks"
+          printf '%s' "$NEXA_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          export NEXA_ANDROID_KEYSTORE_PATH="$KEYSTORE_PATH"
+          gradle -p mobile/android bundleRelease assembleRelease
+          APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
+          AAB="mobile/android/app/build/outputs/bundle/release/app-release.aab"
+          test -s "$APK" && test -s "$AAB"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools/35.0.0" -type f -name apksigner -print -quit)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/android-apk-signature.txt"
+          jarsigner -verify -verbose -certs "$AAB"
+          mkdir -p release/android
+          cp "$APK" "$AAB" release/android/
+          (cd release/android && sha256sum app-release.apk app-release.aab > SHA256SUMS && sha256sum --check SHA256SUMS)
+          grep -q 'Signer' "$RUNNER_TEMP/android-apk-signature.txt"
+      - name: Upload signed Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-android-signed-apk-aab
+          path: release/android/*
+          if-no-files-found: error
+
+  ios-signed-archive:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile
+    timeout-minutes: 75
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Import Apple distribution certificate and provisioning profile
+        shell: bash
+        env:
+          NEXA_IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_BASE64 }}
+          NEXA_IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_PASSWORD }}
+          NEXA_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.NEXA_IOS_PROVISIONING_PROFILE_BASE64 }}
+          NEXA_IOS_TEAM_ID: ${{ secrets.NEXA_IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${NEXA_IOS_DISTRIBUTION_P12_BASE64:?Missing NEXA_IOS_DISTRIBUTION_P12_BASE64 secret}"
+          : "${NEXA_IOS_DISTRIBUTION_P12_PASSWORD:?Missing NEXA_IOS_DISTRIBUTION_P12_PASSWORD secret}"
+          : "${NEXA_IOS_PROVISIONING_PROFILE_BASE64:?Missing NEXA_IOS_PROVISIONING_PROFILE_BASE64 secret}"
+          : "${NEXA_IOS_TEAM_ID:?Missing NEXA_IOS_TEAM_ID secret}"
+          KEYCHAIN_PATH="$RUNNER_TEMP/nexa-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          echo "NEXA_IOS_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          printf '%s' "$NEXA_IOS_DISTRIBUTION_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/nexa-distribution.p12"
+          security import "$RUNNER_TEMP/nexa-distribution.p12" -k "$KEYCHAIN_PATH" -P "$NEXA_IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          printf '%s' "$NEXA_IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/nexa.mobileprovision"
+          security cms -D -i "$RUNNER_TEMP/nexa.mobileprovision" > "$RUNNER_TEMP/nexa-profile.plist"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/nexa-profile.plist")"
+          PROFILE_APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/nexa-profile.plist")"
+          if [ "$PROFILE_APP_ID" != "$NEXA_IOS_TEAM_ID.org.nexa.machine" ]; then
+            echo "Provisioning profile does not exactly match org.nexa.machine: $PROFILE_APP_ID" >&2
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/nexa.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          echo "NEXA_IOS_PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
+      - name: Archive and verify signed iOS app
+        shell: bash
+        env:
+          NEXA_IOS_TEAM_ID: ${{ secrets.NEXA_IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          cd mobile/ios
+          xcodegen generate
+          ARCHIVE_PATH="$RUNNER_TEMP/NexaMachine.xcarchive"
+          xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -destination 'generic/platform=iOS' -archivePath "$ARCHIVE_PATH" archive CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$NEXA_IOS_TEAM_ID" CODE_SIGN_IDENTITY='Apple Distribution' PROVISIONING_PROFILE_SPECIFIER="$NEXA_IOS_PROFILE_UUID"
+          APP_PATH="$ARCHIVE_PATH/Products/Applications/NexaMachine.app"
+          test -d "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -dv --verbose=4 "$APP_PATH" 2> "$RUNNER_TEMP/ios-signature.txt"
+          grep -F "TeamIdentifier=$NEXA_IOS_TEAM_ID" "$RUNNER_TEMP/ios-signature.txt"
+          mkdir -p "$GITHUB_WORKSPACE/release/ios"
+          ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE_PATH" "$GITHUB_WORKSPACE/release/ios/NexaMachine.xcarchive.zip"
+          cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
+          (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
+      - name: Upload signed iOS archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-ios-signed-xcarchive
+          path: release/ios/*
+          if-no-files-found: error
+      - name: Remove temporary signing keychain
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${NEXA_IOS_KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$NEXA_IOS_KEYCHAIN_PATH" || true
+          fi
+
+
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            package_root="$(mktemp -d)"
+            trap 'rm -rf "$package_root"' EXIT
+            tar -xzf "$pkg" -C "$package_root"
+            extracted="$(find "$package_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+            test -x "$extracted/bin/nexa_gui"
+            test -f "$extracted/libexec/nexa_machine/nexa_gui"
+            find "$extracted/lib/nexa/qt" -maxdepth 1 -name 'libQt6Widgets.so*' -print -quit | grep -q .
+            test -f "$extracted/lib/nexa/qt/plugins/platforms/libqxcb.so"
+            xvfb-run -a bash -c 'set +e; timeout 8s "$1"; code=$?; test "$code" -eq 124 -o "$code" -eq 0' _ "$extracted/bin/nexa_gui"
+          fi
       - name: Verify Windows package archive
         if: runner.os == 'Windows'
         shell: pwsh
