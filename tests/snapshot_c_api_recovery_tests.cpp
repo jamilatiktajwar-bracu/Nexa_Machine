@@ -1,4 +1,5 @@
 #include "nexa/c_api.h"
+#include "nexa/snapshot_journal.hpp"
 #include "test_process.hpp"
 #include <array>
 #include <cstdlib>
@@ -151,6 +152,57 @@ int main(int argc, char** argv) {
                       << failpoint << '\n';
             return 7;
         }
+    }
+
+    // The durable VM commit marker is published only after the disk
+    // coordinator reaches COMMITTED. A contradictory PREPARED journal must
+    // be rejected without rolling disks back or deleting recovery material.
+    const auto rollbackDir = fs::path(snapshotDir.string() + ".rollback");
+    const auto coordinator = rollbackDir / "transaction.journal";
+    const auto rollbackDisk = rollbackDir / "device-0.disk";
+    const auto committedMarker = fs::path(snapshotDir.string() + ".nexa-committed");
+    fs::create_directories(rollbackDir);
+    if (!fs::exists(disk)) {
+        std::cerr << "disk fixture missing before commit-marker consistency test\n";
+        return 8;
+    }
+    try {
+        (void)nexa::snapshot::prepare(coordinator, {{disk, rollbackDisk}});
+    } catch (const std::exception& e) {
+        std::cerr << "could not prepare marker mismatch fixture: " << e.what() << '\n';
+        return 8;
+    }
+    fillFile(disk, 0x43);
+    {
+        std::ofstream marker(committedMarker, std::ios::trunc);
+        marker << "NEXA_BUNDLE_COMMITTED 1\n";
+        marker.flush();
+        if (!marker) {
+            std::cerr << "could not write VM commit marker fixture\n";
+            return 8;
+        }
+    }
+
+    NexaContext* mismatch = nexa_context_create();
+    if (!mismatch) return 8;
+    uint64_t mismatchSession = 0;
+    const int mismatchStatus = nexa_session_create_recovering(
+        mismatch, "marker-mismatch-session", 1024, vmState.string().c_str(),
+        snapshotDir.string().c_str(), &mismatchSession);
+    NexaRecoveryReport mismatchReport{};
+    const int reportStatus = nexa_snapshot_recovery_report_get(mismatch, &mismatchReport);
+    nexa_context_destroy(mismatch);
+
+    std::ifstream diskAfterMismatch(disk, std::ios::binary);
+    unsigned char diskByte = 0;
+    diskAfterMismatch.read(reinterpret_cast<char*>(&diskByte), 1);
+    if (mismatchStatus == 0 || mismatchSession != 0 || reportStatus != 0 ||
+        mismatchReport.attempted != 1 || mismatchReport.success != 0 ||
+        std::string(mismatchReport.phase) != "PREPARED" ||
+        diskByte != 0x43 || !fs::exists(rollbackDisk) ||
+        !fs::exists(coordinator) || !fs::exists(committedMarker)) {
+        std::cerr << "PREPARED journal plus committed VM marker was not safely rejected\n";
+        return 9;
     }
 
     fs::remove_all(root);
