@@ -114,11 +114,11 @@ int runJournalTests(int argc, char** argv) {
     // A hand-crafted journal must not be able to make cleanup delete its own target.
     {
         std::ofstream invalid(aliasJournal, std::ios::trunc);
-        invalid << "NEXA_SNAPSHOT_JOURNAL 1\\nPREPARED\\n1\\n"
+        invalid << "NEXA_SNAPSHOT_JOURNAL 1\nPREPARED\n1\n"
                 << std::quoted(aliasTarget.string()) << ' '
                 << std::quoted(aliasTarget.string()) << ' '
                 << fs::file_size(aliasTarget) << ' '
-                << nexa::snapshot::checksum(aliasTarget) << '\\n';
+                << nexa::snapshot::checksum(aliasTarget) << '\n';
     }
     bool malformedAliasRejected = false;
     try {
