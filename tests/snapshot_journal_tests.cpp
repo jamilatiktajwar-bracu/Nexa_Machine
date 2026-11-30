@@ -134,6 +134,31 @@ int runJournalTests(int argc, char** argv) {
     fs::remove(aliasJournal);
     fs::remove(aliasTarget);
 
+    // Negative parser cases must fail closed, without allowing a malformed
+    // journal to reach rollback or cleanup code.
+    const auto parserJournal = root / "parser-validation.journal";
+    const std::vector<std::string> malformedJournals{
+        "WRONG_MAGIC 1\\nPREPARED\\n0\\n",
+        "NEXA_SNAPSHOT_JOURNAL 2\\nPREPARED\\n0\\n",
+        "NEXA_SNAPSHOT_JOURNAL 1\\nROLLBACK\\n0\\n",
+        "NEXA_SNAPSHOT_JOURNAL 1\\nPREPARED\\n1025\\n",
+        "NEXA_SNAPSHOT_JOURNAL 1\\nPREPARED\\n1\\n\\"unterminated-target\\" \\n",
+        "NEXA_SNAPSHOT_JOURNAL 1\\nCOMMITTED\\n0\\ntrailing-data\\n"
+    };
+    for (const auto& malformed : malformedJournals) {
+        write(parserJournal, malformed);
+        bool parserRejected = false;
+        try {
+            nexa::snapshot::JournalPhase phase{};
+            (void)nexa::snapshot::readJournal(parserJournal, phase);
+        } catch (const std::runtime_error&) { parserRejected = true; }
+        if (!parserRejected) {
+            std::cerr << "malformed journal parser case was accepted\\n";
+            return 1;
+        }
+    }
+    fs::remove(parserJournal);
+
     // Relative input paths remain valid after the app changes its working directory.
     const auto originalWorkingDirectory = fs::current_path();
     const auto relativeTarget = root / "relative-target.img";
