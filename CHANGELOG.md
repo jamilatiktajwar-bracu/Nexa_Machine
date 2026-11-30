@@ -1,7 +1,7 @@
 # Changelog
 
 ## [Unreleased] — Cross-platform recovery and CI hardening
-- Keep Android background snapshot work alive across Compose disposal until its durable checkpoint finishes, avoiding cancellation before native save begins.
+- Commit the Android VM+disk snapshot synchronously from the `ON_STOP` lifecycle callback (offloading disk work to `Dispatchers.IO` while awaiting completion) so the process cannot be frozen before the durable manifest is published.
 - Reject VM-state saves during active privileged host syscall callbacks or pending instruction retries; the callback continuation is not part of a portable snapshot.
 - Introduced `NEXAST05` VM snapshots for queued keyboard input, graphics cursor/color, breakpoints, watchpoints, interrupt vectors/stack, privilege mode, and instruction retry metadata; retained `NEXAST04` and `NEXAST03` read compatibility.
 - Added VM-state round-trip tests for keyboard, graphics, interrupt return, breakpoint/watchpoint state, and the `NEXAST04` compatibility defaults; updated the `NEXAST03` fixture to strip the complete v5 extension.

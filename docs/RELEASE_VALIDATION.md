@@ -19,7 +19,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Verify the staged CLI and GUI are executable/launchable, not merely present in the archive.
 
 ### 3. Mobile build and lifecycle
-- [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, AndroidJUnit native VM and fresh-context snapshot tests; the external emulator shell harness then exercises launcher startup, `ON_STOP` snapshot persistence, repeated force-stop/relaunch recovery, and final "Workspace restored" state after the AndroidJUnitRunner has exited.
+- [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, AndroidJUnit native VM and fresh-context snapshot tests; the external emulator shell harness then exercises launcher startup, waits for the synchronous durable `ON_STOP` bundle commit (including a valid `NEXA_BUNDLE 2` manifest), repeats force-stop/relaunch recovery, and verifies final "Workspace restored" state after AndroidJUnitRunner exits.
 - [ ] iOS: simulator app build and launch smoke; XCTest UI lifecycle test backgrounds, terminates and relaunches the app; archive with signing configured separately. CI uploads the .xcresult; wait for a green run before marking this passed.
 - [ ] Record signing identity, provisioning profile, bundle identifier, and artifact SHA-256 for signed deliverables. Never report signed artifacts unless the signing job completed and the signature was inspected.
 
