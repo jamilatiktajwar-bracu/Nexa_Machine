@@ -10,6 +10,7 @@
 #include <chrono>
 #include <vector>
 #include <set>
+#include <sstream>
 #ifdef _WIN32
 #include <io.h>
 #include <fcntl.h>
