@@ -132,6 +132,31 @@ int runJournalTests(int argc, char** argv) {
     fs::remove(aliasJournal);
     fs::remove(aliasTarget);
 
+    // Journal records must resolve relative input paths before the process
+    // changes its working directory (for example, during an app relaunch).
+    const auto originalWorkingDirectory = fs::current_path();
+    const auto relativeTarget = root / "relative-target.img";
+    const auto relativeBackup = root / "relative-target.rollback";
+    const auto relativeJournal = root / "relative-target.journal";
+    write(relativeTarget, "relative-original");
+    fs::current_path(root);
+    try {
+        (void)nexa::snapshot::prepare("relative-target.journal",
+            {{"relative-target.img", "relative-target.rollback"}});
+    } catch (...) {
+        fs::current_path(originalWorkingDirectory);
+        throw;
+    }
+    fs::current_path(originalWorkingDirectory);
+    write(relativeTarget, "relative-mutated");
+    nexa::snapshot::syncFile(relativeTarget);
+    nexa::snapshot::recover(relativeJournal);
+    if (read(relativeTarget) != "relative-original" ||
+        fs::exists(relativeBackup) || fs::exists(relativeJournal)) {
+        std::cerr << "relative-path journal did not recover after working-directory change\\n";
+        return 1;
+    }
+
     // The Windows durable-flush path must preserve Unicode filesystem paths.
     const auto unicodeFlushPath = root / fs::u8path(u8"journal-\u03bb-flush.txt");
     write(unicodeFlushPath, "unicode durable flush");
