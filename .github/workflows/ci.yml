@@ -87,7 +87,7 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure --repeat until-fail:3 -R "nexa_snapshot_journal_tests|nexa_snapshot_c_api_recovery_tests"
       - name: Upload Windows crash dump and symbols
         if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-windows-crash-diagnostics
           path: |
@@ -303,7 +303,7 @@ jobs:
           if ($actual -ne $parts[0]) { throw 'Windows package checksum verification failed' }
           if (-not (Get-Content release/BUILDINFO.txt -Raw).Contains('${{ github.sha }}')) { throw 'BUILDINFO commit does not match workflow SHA' }
       - name: Upload package
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-desktop-${{ runner.os }}
           path: release/*
@@ -348,7 +348,7 @@ jobs:
           sha256sum app-debug.apk > SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Upload Android APK
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-android-debug-apk
           path: |
@@ -385,7 +385,7 @@ jobs:
           script: bash .github/scripts/android-emulator-recovery.sh
       - name: Upload Android emulator diagnostics
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-android-emulator-diagnostics
           path: |
@@ -437,7 +437,7 @@ jobs:
           xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests -resultBundlePath NexaMachineUITests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Upload simulator app and UI test evidence
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-ios-simulator-and-test-results
           path: |
@@ -500,7 +500,7 @@ jobs:
           (cd release/android && sha256sum app-release.apk app-release.aab > SHA256SUMS && sha256sum --check SHA256SUMS)
           grep -q 'Signer' "$RUNNER_TEMP/android-apk-signature.txt"
       - name: Upload signed Android artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-android-signed-apk-aab
           path: release/android/*
@@ -568,7 +568,7 @@ jobs:
           cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
           (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
       - name: Upload signed iOS archive
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-ios-signed-xcarchive
           path: release/ios/*
