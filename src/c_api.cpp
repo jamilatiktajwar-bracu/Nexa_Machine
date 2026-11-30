@@ -314,7 +314,7 @@ return guard(c,[&]{
 #endif
 
     const auto manifestTemp=dir/(std::string("manifest.txt.tmp.")+generationId);
-    std::ofstream manifest(manifestTemp,std::ios::trunc);
+    std::ofstream manifest(manifestTemp,std::ios::binary|std::ios::trunc);
     if(!manifest) throw std::runtime_error("Cannot create snapshot manifest");
     manifest<<"NEXA_BUNDLE 2\nVM "<<std::quoted(vmRelative.generic_string())<<" "
             <<std::filesystem::file_size(vmPayloadFile)<<" "<<checksumFile(vmPayloadFile)<<"\n";
