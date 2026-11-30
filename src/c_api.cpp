@@ -28,6 +28,7 @@ int snapshotRestoreFailpoint = 0;
 int snapshotSaveFailpoint = 0;
 #endif
 
+#ifdef NEXA_ENABLE_TEST_HOOKS
 [[noreturn]] void terminateSnapshotProcess(unsigned int exitCode) noexcept {
 #ifdef _WIN32
     // ExitProcess bypasses C/C++ exit handlers and returns the exact status
@@ -38,6 +39,7 @@ int snapshotSaveFailpoint = 0;
 #endif
     std::abort();
 }
+#endif
 constexpr size_t MaxDiskRequestHistory = 4096;
 void rememberDiskRequest(NexaContext* c, const DiskRequest& request) {
     auto [it, inserted] = c->diskRequests.emplace(request.requestId, request);
