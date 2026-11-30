@@ -150,8 +150,10 @@ wait_for_snapshot_manifest() {
     if adb shell run-as com.nexa.machine test -s "$manifest" >/dev/null 2>&1; then
       local header
       header="$(adb shell run-as com.nexa.machine head -n 1 "$manifest" 2>/dev/null | tr -d '\r' || true)"
-      if [ "$header" = "NEXA_BUNDLE 2" ]; then
-        echo "Durable Android VM+disk snapshot manifest verified after $((attempt * 2)) seconds."
+      # PR #3 predates immutable generation bundles and still emits v1;
+      # PR #4+ emit v2. Both formats are valid at their respective stack stage.
+      if [ "$header" = "NEXA_BUNDLE 1" ] || [ "$header" = "NEXA_BUNDLE 2" ]; then
+        echo "Durable Android VM+disk snapshot manifest ($header) verified after $((attempt * 2)) seconds."
         return 0
       fi
     fi
