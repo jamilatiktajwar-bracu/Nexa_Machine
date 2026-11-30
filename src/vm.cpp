@@ -36,6 +36,35 @@ void VM::saveState(const std::string& path) const {
     constexpr std::uint64_t MaxKeyboardSnapshotBytes = 1024 * 1024;
     constexpr std::uint32_t MaxSnapshotBreakpoints = 65536;
 
+    // Validate every in-memory invariant before opening the destination. Opening
+    // with truncation first would destroy a previous checkpoint when validation
+    // later rejects an oversized queue or stale debug metadata.
+    const auto outputSize = static_cast<std::uint64_t>(deviceOutput_.size());
+    if (outputSize > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
+        throw std::runtime_error("Console output is too large to snapshot");
+    if (keyboard_.size() > MaxKeyboardSnapshotBytes)
+        throw std::runtime_error("Keyboard queue is too large to snapshot");
+    if (ram_.empty() || ram_.size() > 65536 || program_.size() > 65535 ||
+        stack_.size() > StackLimit)
+        throw std::runtime_error("VM dimensions exceed the snapshot format limits");
+    if (pc_ > program_.size() || pc_ > 65535 ||
+        (program_.empty() ? currentInstruction_ != 0 : currentInstruction_ >= program_.size()))
+        throw std::runtime_error("VM instruction position is outside the snapshot program");
+    if (graphicsColor_ > 1 ||
+        (watchpointEnabled_ && watchedAddress_ >= ram_.size()))
+        throw std::runtime_error("VM device or watchpoint state is invalid");
+    if (breakpoints_.size() > MaxSnapshotBreakpoints)
+        throw std::runtime_error("Too many breakpoints to snapshot");
+    for (const auto address : breakpoints_) {
+        if (address > 65535 || address >= program_.size())
+            throw std::runtime_error("Breakpoint address is outside the snapshot program");
+    }
+    for (const auto& [vector, address] : interruptVectors_) {
+        (void)vector;
+        if (address >= program_.size())
+            throw std::runtime_error("Interrupt vector is outside the snapshot program");
+    }
+
     std::ofstream out(path, std::ios::binary);
     if (!out) throw std::runtime_error("Cannot write state file: " + path);
 
@@ -67,15 +96,10 @@ void VM::saveState(const std::string& path) const {
     }
     for (const auto value : stack_) put(value);
 
-    const auto outputSize = static_cast<std::uint64_t>(deviceOutput_.size());
-    if (outputSize > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
-        throw std::runtime_error("Console output is too large to snapshot");
     put(outputSize);
     if (outputSize)
         out.write(deviceOutput_.data(), static_cast<std::streamsize>(outputSize));
 
-    if (keyboard_.size() > MaxKeyboardSnapshotBytes)
-        throw std::runtime_error("Keyboard queue is too large to snapshot");
     const auto keyboardSize = static_cast<std::uint64_t>(keyboard_.size());
     put(keyboardSize);
     for (const auto value : keyboard_) put(value);
@@ -96,13 +120,9 @@ void VM::saveState(const std::string& path) const {
     const auto currentInstruction = static_cast<std::uint64_t>(currentInstruction_);
     put(currentInstruction);
 
-    if (breakpoints_.size() > MaxSnapshotBreakpoints)
-        throw std::runtime_error("Too many breakpoints to snapshot");
     const auto breakpointCount = static_cast<std::uint32_t>(breakpoints_.size());
     put(breakpointCount);
     for (const auto address : breakpoints_) {
-        if (address > 65535)
-            throw std::runtime_error("Breakpoint address exceeds the guest address space");
         const auto savedAddress = static_cast<std::uint64_t>(address);
         put(savedAddress);
     }
