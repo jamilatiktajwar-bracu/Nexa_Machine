@@ -107,7 +107,7 @@ if (secondRollbackRead != 0 || sector[0] != 0x44) {
               << " cached_byte=" << static_cast<unsigned>(sector[0])
               << " file_byte=" << static_cast<unsigned>(diskByte)
               << " file_read=" << static_cast<bool>(rollbackDisk)
-              << " error=" << nexa_last_error(c) << '\\n';
+              << " error=" << nexa_last_error(c) << '\n';
     return 20;
 }
 assert(nexa_memory_read(c,guestId,0,&afterRollback)==0&&afterRollback==rollbackMemory);
