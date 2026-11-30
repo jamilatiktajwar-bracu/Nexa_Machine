@@ -1,7 +1,7 @@
 # Changelog
 
 ## [Unreleased] — Cross-platform recovery and CI hardening
-- Make the Android emulator lifecycle smoke prove a fresh successful `ON_STOP` snapshot commit using both its log marker and the `NEXA_BUNDLE 2` manifest.
+- Make the Android emulator lifecycle smoke prove a fresh successful `ON_STOP` snapshot commit using its log marker and the supported `NEXA_BUNDLE 1` or `NEXA_BUNDLE 2` manifest; the log marker prevents a stale legacy manifest from passing.
 - Verify staged and extracted Linux TGZ packages by launching the bundled GUI under Xvfb, not only checking that the executable is present.
 - Bundle the Linux Qt GUI with app-local Qt6 Widgets/Gui/Core libraries and the xcb platform plugin; launch through an app-relative wrapper without rewriting distro plugin RPATHs.
 - Commit the Android VM+disk snapshot synchronously from the `ON_STOP` lifecycle callback (offloading disk work to `Dispatchers.IO` while awaiting completion) so the process cannot be frozen before the durable manifest is published.
