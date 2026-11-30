@@ -523,6 +523,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v5
       - name: Download Linux desktop package
         uses: actions/download-artifact@v8
         with:
@@ -705,6 +706,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v5
       - name: Download signed Android APK and AAB
         uses: actions/download-artifact@v8
         with:
