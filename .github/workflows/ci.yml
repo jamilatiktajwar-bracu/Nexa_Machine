@@ -40,9 +40,33 @@ jobs:
           target: desktop
           arch: win64_msvc2022_64
           cache: true
+      - name: Prepare vcpkg binary cache directory (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cacheDir = Join-Path $env:RUNNER_TEMP 'vcpkg-binary-cache'
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          "VCPKG_DEFAULT_BINARY_CACHE=$cacheDir" >> $env:GITHUB_ENV
+      - name: Restore vcpkg binary packages (Windows)
+        if: runner.os == 'Windows'
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', '**/vcpkg.json', '**/vcpkg-configuration.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-${{ runner.arch }}-
       - name: Install OpenSSL (Windows)
         if: runner.os == 'Windows'
         run: vcpkg install openssl:x64-windows
+      - name: Save vcpkg binary packages after OpenSSL install (Windows)
+        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', '**/vcpkg.json', '**/vcpkg-configuration.json') }}
       - name: Configure Linux
         if: runner.os == 'Linux'
         run: cmake -S . -B build -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=ON -DNEXA_REQUIRE_GUI=ON
@@ -72,7 +96,7 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure --repeat until-fail:3 -R "nexa_snapshot_journal_tests|nexa_snapshot_c_api_recovery_tests"
       - name: Upload Windows crash dump and symbols
         if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-windows-crash-diagnostics
           path: |
@@ -175,6 +199,68 @@ jobs:
             if ($proc.HasExited) { throw "Installed GUI exited during launch attempt $attempt" }
             Stop-Process -Id $proc.Id -Force
           }
+      - name: Create, extract and launch macOS app bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$PWD/NexaMachine.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          install -m 755 install-root/bin/nexa_gui "$APP/Contents/MacOS/NexaMachine"
+          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>NexaMachine</string>
+            <key>CFBundleIdentifier</key><string>org.nexa.machine</string>
+            <key>CFBundleName</key><string>NexaMachine</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>2.34.0</string>
+            <key>CFBundleVersion</key><string>2.34.0</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          QT_PREFIX="$(brew --prefix qt)"
+          MACDEPLOYQT="$QT_PREFIX/bin/macdeployqt"
+          test -x "$MACDEPLOYQT"
+          "$MACDEPLOYQT" "$APP" -always-overwrite
+          codesign --force --deep --sign - "$APP"
+          mkdir -p release
+          APP_ZIP="$PWD/release/NexaMachine.app.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$APP_ZIP"
+          EXTRACT_ROOT="$RUNNER_TEMP/nexa-app-extract"
+          rm -rf "$EXTRACT_ROOT"
+          mkdir -p "$EXTRACT_ROOT"
+          ditto -x -k --sequesterRsrc "$APP_ZIP" "$EXTRACT_ROOT"
+          EXTRACTED_APP="$EXTRACT_ROOT/NexaMachine.app"
+          APP_EXECUTABLE="$EXTRACTED_APP/Contents/MacOS/NexaMachine"
+          test -x "$APP_EXECUTABLE"
+          codesign --verify --deep --strict "$EXTRACTED_APP"
+          # Record the executable's linked dependencies and reject RPATHs that
+          # point back into Homebrew; the extracted app must not rely on the CI host.
+          otool -L "$APP_EXECUTABLE" | tee "$RUNNER_TEMP/nexa-app-dependencies.txt"
+          otool -l "$APP_EXECUTABLE" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' \
+            | tee "$RUNNER_TEMP/nexa-app-rpaths.txt"
+          if grep -E '^/opt/homebrew/|^/usr/local/opt/' "$RUNNER_TEMP/nexa-app-rpaths.txt"; then
+            echo "Extracted app retains a host Homebrew RPATH" >&2
+            exit 1
+          fi
+          unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH DYLD_FRAMEWORK_PATH DYLD_LIBRARY_PATH
+          for attempt in 1 2; do
+            "$APP_EXECUTABLE" >"$RUNNER_TEMP/nexa-app-smoke.log" 2>&1 &
+            pid=$!
+            sleep 5
+            if ! kill -0 "$pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/nexa-app-smoke.log"
+              echo "Extracted macOS app exited during clean-environment launch attempt $attempt" >&2
+              exit 1
+            fi
+            kill "$pid"
+            wait "$pid" || true
+          done
       - name: Package
         run: cpack --config build/CPackConfig.cmake -B release
       - name: Verify Unix package archive
@@ -226,7 +312,7 @@ jobs:
           if ($actual -ne $parts[0]) { throw 'Windows package checksum verification failed' }
           if (-not (Get-Content release/BUILDINFO.txt -Raw).Contains('${{ github.sha }}')) { throw 'BUILDINFO commit does not match workflow SHA' }
       - name: Upload package
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-desktop-${{ runner.os }}
           path: release/*
@@ -271,7 +357,7 @@ jobs:
           sha256sum app-debug.apk > SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Upload Android APK
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-android-debug-apk
           path: |
@@ -308,7 +394,7 @@ jobs:
           script: bash .github/scripts/android-emulator-recovery.sh
       - name: Upload Android emulator diagnostics
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-android-emulator-diagnostics
           path: |
@@ -360,7 +446,7 @@ jobs:
           xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests -resultBundlePath NexaMachineUITests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Upload simulator app and UI test evidence
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-ios-simulator-and-test-results
           path: |
@@ -423,7 +509,7 @@ jobs:
           (cd release/android && sha256sum app-release.apk app-release.aab > SHA256SUMS && sha256sum --check SHA256SUMS)
           grep -q 'Signer' "$RUNNER_TEMP/android-apk-signature.txt"
       - name: Upload signed Android artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-android-signed-apk-aab
           path: release/android/*
@@ -491,7 +577,7 @@ jobs:
           cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
           (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
       - name: Upload signed iOS archive
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-ios-signed-xcarchive
           path: release/ios/*
