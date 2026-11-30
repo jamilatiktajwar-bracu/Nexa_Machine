@@ -45,7 +45,7 @@ def validate_spdx(path: Path) -> dict[str, int | str]:
             if not isinstance(record, dict):
                 raise ValueError(f"SPDX {kind} entry {index} must be an object")
             identifier = record.get("SPDXID")
-            name = record.get("name")
+            name = record.get("name") if kind == "package" else record.get("fileName")
             if not isinstance(identifier, str) or not identifier.startswith("SPDXRef-"):
                 raise ValueError(f"SPDX {kind} entry {index} has an invalid SPDXID")
             if not isinstance(name, str) or not name.strip():
