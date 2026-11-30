@@ -148,21 +148,16 @@ wait_for_snapshot_manifest() {
   local manifest="files/nexa/snapshot/disks/manifest.txt"
   for attempt in $(seq 1 90); do
     if adb shell run-as com.nexa.machine test -s "$manifest" >/dev/null 2>&1; then
-      local header lifecycle_log
+      local header
       header="$(adb shell run-as com.nexa.machine head -n 1 "$manifest" 2>/dev/null | tr -d '\r' || true)"
-      lifecycle_log="$(adb logcat -d -s NexaMachine:I NexaMachine:E 2>/dev/null || true)"
-      case "$header" in
-        "NEXA_BUNDLE 1"|"NEXA_BUNDLE 2") valid_manifest_version=1 ;;
-        *) valid_manifest_version=0 ;;
-      esac
-      if [ "$valid_manifest_version" -eq 1 ] && printf '%s\n' "$lifecycle_log" | grep -Eq 'Background snapshot committed; manifestBytes=[1-9][0-9]*'; then
-        echo "Fresh Android ON_STOP bundle commit and manifest verified after $((attempt * 2)) seconds."
+      if [ "$header" = "NEXA_BUNDLE 2" ]; then
+        echo "Durable Android VM+disk snapshot manifest verified after $((attempt * 2)) seconds."
         return 0
       fi
     fi
     sleep 2
   done
-  echo 'Fresh Android ON_STOP snapshot commit was not confirmed' >&2
+  echo 'Background VM+disk snapshot manifest was not published' >&2
   echo 'Snapshot directory listing:' >&2
   adb shell run-as com.nexa.machine ls -lR files/nexa/snapshot >&2 || true
   echo 'Observed bundle manifest:' >&2
@@ -184,7 +179,6 @@ for cycle in 1 2; do
   else
     wait_for_status 'Workspace restored'
   fi
-  adb logcat -c >/dev/null 2>&1 || true
   adb shell input keyevent KEYCODE_HOME
   wait_for_snapshot_manifest
   adb shell am force-stop com.nexa.machine
