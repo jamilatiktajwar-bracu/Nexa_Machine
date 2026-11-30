@@ -108,14 +108,11 @@ def verify_desktop(directory: Path, platform: str, commit: str) -> None:
             except (OSError, tarfile.TarError) as exc:
                 raise IntegrityError(f"Invalid TAR.GZ archive {archive_path}: {exc}") from exc
             required = {"bin/nexa", "bin/nexa_gui"}
-            if platform == "macOS" and not required.issubset(
-                {Path(name).as_posix().lstrip("./") for name in names}
-            ):
-                # CPack may prefix the install tree with a package directory.
-                normalized = {name.rstrip("/") for name in names}
-                for item in required:
-                    if not any(name.endswith("/" + item) or name == item for name in normalized):
-                        raise IntegrityError(f"{archive_path} does not contain {item}")
+            normalized = {name.rstrip("/").lstrip("./") for name in names}
+            # CPack may prefix the install tree with a package directory.
+            for item in required:
+                if not any(name.endswith("/" + item) or name == item for name in normalized):
+                    raise IntegrityError(f"{archive_path} does not contain {item}")
         else:
             names = zip_names(archive_path)
             normalized = [name.lstrip("./") for name in names]
