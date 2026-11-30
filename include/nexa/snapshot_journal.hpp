@@ -324,18 +324,24 @@ inline std::vector<JournalEntry> prepareGroup(
         const auto temp = normalizeJournalPath(std::filesystem::path(sidecar.string() + ".tmp"));
         if (!sidecarTemps.insert(temp).second || uniqueSidecars.contains(temp))
             throw std::runtime_error("Snapshot transaction contains colliding journal sidecar temp files");
-        if (sidecar == coordinatorPath || sidecar == linksFile || sidecar == std::filesystem::path(coordinatorPath.string() + ".tmp") ||
+        if (sidecar == coordinatorPath || sidecar == linksFile ||
+            sidecar == std::filesystem::path(coordinatorPath.string() + ".tmp") ||
+            sidecar == std::filesystem::path(linksFile.string() + ".tmp") ||
             temp == coordinatorPath || temp == linksFile ||
             temp == std::filesystem::path(coordinatorPath.string() + ".tmp") ||
             temp == std::filesystem::path(linksFile.string() + ".tmp"))
             throw std::runtime_error("Snapshot journal sidecar overlaps a journal control file");
     }
+    if (std::filesystem::exists(coordinatorPath) || std::filesystem::exists(linksFile))
+        throw std::runtime_error("An earlier snapshot transaction still requires recovery");
     for (const auto& entry : entries) {
         if (uniqueSidecars.contains(entry.target) || uniqueSidecars.contains(entry.backup) ||
             sidecarTemps.contains(entry.target) || sidecarTemps.contains(entry.backup))
             throw std::runtime_error("Snapshot journal sidecar overlaps a transaction file");
         if (!std::filesystem::exists(entry.target))
             throw std::runtime_error("Snapshot transaction target is missing: " + entry.target.string());
+        if (std::filesystem::exists(entry.backup))
+            throw std::runtime_error("Snapshot rollback backup already exists: " + entry.backup.string());
     }
 
     try {
@@ -408,9 +414,14 @@ inline std::vector<JournalEntry> prepare(const std::filesystem::path& journal,
         entries.push_back(std::move(entry));
     }
     validateJournalEntries(entries);
+    validateJournalControlPaths(journal, entries);
+    if (std::filesystem::exists(normalizeJournalPath(journal)))
+        throw std::runtime_error("An earlier snapshot transaction still requires recovery");
     for (auto& entry : entries) {
         if (!std::filesystem::exists(entry.target))
             throw std::runtime_error("Snapshot transaction target is missing: " + entry.target.string());
+        if (std::filesystem::exists(entry.backup))
+            throw std::runtime_error("Snapshot rollback backup already exists: " + entry.backup.string());
         std::filesystem::copy_file(entry.target, entry.backup,
             std::filesystem::copy_options::overwrite_existing);
         syncFile(entry.backup);
