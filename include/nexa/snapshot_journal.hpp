@@ -462,6 +462,7 @@ inline std::vector<JournalEntry> prepareGroup(
             std::error_code ignored;
             std::filesystem::remove(linksFile, ignored);
             std::filesystem::remove(linksTemp, ignored);
+            std::filesystem::remove(coordinatorTemp, ignored);
             for (const auto& sidecar : sidecars)
                 std::filesystem::remove(siblingPathWithSuffix(sidecar, ".tmp"), ignored);
         }
@@ -526,6 +527,8 @@ inline std::vector<JournalEntry> prepare(const std::filesystem::path& journal,
                 std::error_code ignored;
                 std::filesystem::remove(entry.backup, ignored);
             }
+            std::error_code ignored;
+            std::filesystem::remove(siblingPathWithSuffix(journalPath, ".tmp"), ignored);
         }
         throw;
     }
