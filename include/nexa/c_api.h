@@ -51,6 +51,8 @@ int nexa_snapshot_recovery_report_get(NexaContext*,NexaRecoveryReport* out_repor
 #ifdef NEXA_ENABLE_TEST_HOOKS
 /* Test-only crash simulation: 0=disabled, 1/2=handled failures, 3/4=abrupt process exit after disk replacement/VM load. */
 void nexa_snapshot_test_set_failpoint(int failpoint);
+/* Test-only save simulation: 0=disabled, 1=after payload staging, 2=after manifest staging. */
+void nexa_snapshot_test_set_save_failpoint(int failpoint);
 #endif
 /* 512-byte sectors. Guest SYS ABI: A=4 reads B=sector into RAM[0..511];
  * A=5 writes RAM[0..511] to B=sector. Requires >=512 bytes RAM. */
