@@ -10,7 +10,15 @@ import zipfile
 from pathlib import Path
 
 
-def verify(directory: Path, expected_files: set[str]) -> None:
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify(directory: Path, expected_files: set[str]) -> None
     manifest = directory / "SHA256SUMS"
     if not manifest.is_file():
         raise ValueError(f"Missing checksum manifest: {manifest}")
@@ -35,7 +43,7 @@ def verify(directory: Path, expected_files: set[str]) -> None:
         path = directory / name
         if not path.is_file():
             raise ValueError(f"Missing signed artifact: {path}")
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = sha256_file(path)
         if digest != expected_digest:
             raise ValueError(f"SHA-256 mismatch after download: {path}")
         try:
