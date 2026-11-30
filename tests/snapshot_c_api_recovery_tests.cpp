@@ -193,18 +193,21 @@ int main(int argc, char** argv) {
     const int reportStatus = nexa_snapshot_recovery_report_get(mismatch, &mismatchReport);
     nexa_context_destroy(mismatch);
 
-    std::ifstream diskAfterMismatch(disk, std::ios::binary);
-    unsigned char diskByte = 0;
-    diskAfterMismatch.read(reinterpret_cast<char*>(&diskByte), 1);
-    if (mismatchStatus == 0 || mismatchSession != 0 || reportStatus != 0 ||
-        mismatchReport.attempted != 1 || mismatchReport.success != 0 ||
-        std::string(mismatchReport.phase) != "PREPARED" ||
-        diskByte != 0x43 || !fs::exists(rollbackDisk) ||
-        !fs::exists(coordinator) || !fs::exists(committedMarker)) {
-        std::cerr << "PREPARED journal plus committed VM marker was not safely rejected\n";
-        return 9;
+    {
+        // Close the read stream before deleting its backing fixture directory.
+        // Windows CRT file sharing can otherwise fail-fast on remove_all(root).
+        std::ifstream diskAfterMismatch(disk, std::ios::binary);
+        unsigned char diskByte = 0;
+        diskAfterMismatch.read(reinterpret_cast<char*>(&diskByte), 1);
+        if (mismatchStatus == 0 || mismatchSession != 0 || reportStatus != 0 ||
+            mismatchReport.attempted != 1 || mismatchReport.success != 0 ||
+            std::string(mismatchReport.phase) != "PREPARED" ||
+            diskByte != 0x43 || !fs::exists(rollbackDisk) ||
+            !fs::exists(coordinator) || !fs::exists(committedMarker)) {
+            std::cerr << "PREPARED journal plus committed VM marker was not safely rejected\n";
+            return 9;
+        }
     }
-
     fs::remove_all(root);
     std::cout << "C API restore_bundle process-crash and session recovery tests passed\n";
     return 0;
