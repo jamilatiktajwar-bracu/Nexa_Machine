@@ -138,11 +138,29 @@ class UploadedArtifactVerifierTests(unittest.TestCase):
             "ignoredMatches": [],
         }
         (directory / "NexaMachine.grype.json").write_text(json.dumps(grype), encoding="utf-8")
-        write_manifest(directory, ["NexaMachine.spdx.json", "NexaMachine.grype.json"])
+        license_inventory = {
+            "schema": "nexa-license-inventory-1",
+            "spdxVersion": "SPDX-2.3",
+            "documentNamespace": "https://spdx.org/spdxdocs/nexa-test",
+            "packageCount": 1,
+            "packagesWithoutDeclaredLicense": 1,
+            "declaredLicenseCounts": {"NOASSERTION": 1},
+            "packages": [{
+                "SPDXID": "SPDXRef-Package-Qt",
+                "name": "Qt",
+                "versionInfo": "NOASSERTION",
+                "supplier": "NOASSERTION",
+                "downloadLocation": "NOASSERTION",
+                "licenseDeclared": "NOASSERTION",
+                "licenseConcluded": "NOASSERTION",
+            }],
+        }
+        (directory / "NexaMachine.licenses.json").write_text(json.dumps(license_inventory), encoding="utf-8")
+        write_manifest(directory, ["NexaMachine.spdx.json", "NexaMachine.grype.json", "NexaMachine.licenses.json"])
 
     def test_all_uploaded_artifact_types_pass(self) -> None:
         completed = VERIFIER.verify_tree(self.root, COMMIT)
-        self.assertEqual(len(completed), 7)
+        self.assertEqual(len(completed), 8)
 
     def test_corrupted_downloaded_apk_is_rejected(self) -> None:
         apk = self.root / "android-debug" / "app-debug.apk"
@@ -174,15 +192,24 @@ class UploadedArtifactVerifierTests(unittest.TestCase):
     def test_invalid_spdx_document_is_rejected(self) -> None:
         sbom = self.root / "source-sbom" / "NexaMachine.spdx.json"
         sbom.write_text(json.dumps({"spdxVersion": "SPDX-3.0"}))
-        write_manifest(sbom.parent, ["NexaMachine.spdx.json", "NexaMachine.grype.json"])
+        write_manifest(sbom.parent, ["NexaMachine.spdx.json", "NexaMachine.grype.json", "NexaMachine.licenses.json"])
         with self.assertRaisesRegex(VERIFIER.IntegrityError, "Invalid source SPDX SBOM"):
             VERIFIER.verify_tree(self.root, COMMIT)
 
     def test_invalid_grype_report_is_rejected(self) -> None:
         report = self.root / "source-sbom" / "NexaMachine.grype.json"
         report.write_text(json.dumps({"matches": "not-an-array"}))
-        write_manifest(report.parent, ["NexaMachine.spdx.json", "NexaMachine.grype.json"])
+        write_manifest(report.parent, ["NexaMachine.spdx.json", "NexaMachine.grype.json", "NexaMachine.licenses.json"])
         with self.assertRaisesRegex(VERIFIER.IntegrityError, "Invalid Grype report"):
+            VERIFIER.verify_tree(self.root, COMMIT)
+
+    def test_license_inventory_package_count_mismatch_is_rejected(self) -> None:
+        inventory = self.root / "source-sbom" / "NexaMachine.licenses.json"
+        data = json.loads(inventory.read_text(encoding="utf-8"))
+        data["packageCount"] = 2
+        inventory.write_text(json.dumps(data), encoding="utf-8")
+        write_manifest(inventory.parent, ["NexaMachine.spdx.json", "NexaMachine.grype.json", "NexaMachine.licenses.json"])
+        with self.assertRaisesRegex(VERIFIER.IntegrityError, "Invalid package license inventory"):
             VERIFIER.verify_tree(self.root, COMMIT)
 
 
