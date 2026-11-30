@@ -55,6 +55,20 @@ inline void validateJournalEntries(std::vector<JournalEntry>& entries) {
         if (backups.contains(target))
             throw std::runtime_error("Snapshot journal target overlaps another rollback backup");
 }
+inline void validateJournalControlPaths(
+    const std::filesystem::path& journal, const std::vector<JournalEntry>& entries) {
+    const auto journalPath = normalizeJournalPath(journal);
+    const std::set<std::filesystem::path> controlPaths{
+        journalPath,
+        std::filesystem::path(journalPath.string() + ".tmp"),
+        std::filesystem::path(journalPath.string() + ".links"),
+        std::filesystem::path(journalPath.string() + ".links.tmp")
+    };
+    for (const auto& entry : entries) {
+        if (controlPaths.contains(entry.target) || controlPaths.contains(entry.backup))
+            throw std::runtime_error("Snapshot journal control file overlaps a transaction file");
+    }
+}
 inline std::filesystem::path journalSidecar(const std::filesystem::path& target) {
     return normalizeJournalPath(std::filesystem::path(target.string() + ".nexa-journal"));
 }
@@ -78,6 +92,23 @@ inline std::vector<std::filesystem::path> readJournalLinks(
     if (!links.eof()) throw std::runtime_error("Malformed coordinated snapshot journal links");
     if (actual != expected)
         throw std::runtime_error("Snapshot journal sidecars do not match transaction targets");
+    const auto coordinatorPath = normalizeJournalPath(coordinator);
+    const std::set<std::filesystem::path> controlPaths{
+        coordinatorPath,
+        std::filesystem::path(coordinatorPath.string() + ".tmp"),
+        linksFile,
+        std::filesystem::path(linksFile.string() + ".tmp")
+    };
+    for (const auto& sidecar : actual) {
+        if (controlPaths.contains(sidecar) ||
+            controlPaths.contains(std::filesystem::path(sidecar.string() + ".tmp")))
+            throw std::runtime_error("Snapshot sidecar overlaps a journal control file");
+        for (const auto& entry : entries)
+            if (sidecar == entry.target || sidecar == entry.backup ||
+                std::filesystem::path(sidecar.string() + ".tmp") == entry.target ||
+                std::filesystem::path(sidecar.string() + ".tmp") == entry.backup)
+                throw std::runtime_error("Snapshot sidecar overlaps a transaction file");
+    }
     return {actual.begin(), actual.end()};
 }
 
@@ -124,6 +155,7 @@ inline void writeJournal(const std::filesystem::path& journal, JournalPhase phas
     auto normalizedEntries = entries;
     validateJournalEntries(normalizedEntries);
     const auto journalPath = normalizeJournalPath(journal);
+    validateJournalControlPaths(journalPath, normalizedEntries);
     const auto temp = std::filesystem::path(journalPath.string() + ".tmp");
     {
         std::ofstream out(temp, std::ios::trunc);
@@ -174,6 +206,7 @@ inline std::vector<JournalEntry> readJournal(const std::filesystem::path& journa
     std::string extra;
     if (in >> extra) throw std::runtime_error("Unexpected trailing snapshot journal data");
     validateJournalEntries(entries);
+    validateJournalControlPaths(journalPath, entries);
     phase = state == "PREPARED" ? JournalPhase::Prepared : JournalPhase::Committed;
     return entries;
 }
@@ -282,8 +315,10 @@ inline std::vector<JournalEntry> prepareGroup(
     std::set<std::filesystem::path> uniqueSidecars(sidecars.begin(), sidecars.end());
     if (uniqueSidecars.size() != sidecars.size())
         throw std::runtime_error("Snapshot transaction contains duplicate journal sidecars");
-    if (coordinatorPath == linksFile)
+    if (coordinatorPath == linksFile ||
+        coordinatorPath == std::filesystem::path(linksFile.string() + ".tmp"))
         throw std::runtime_error("Snapshot coordinator path collides with its link list");
+    validateJournalControlPaths(coordinatorPath, entries);
     for (const auto& entry : entries) {
         if (entry.target == coordinatorPath || entry.backup == coordinatorPath ||
             entry.target == linksFile || entry.backup == linksFile)
