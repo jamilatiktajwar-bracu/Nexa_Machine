@@ -96,6 +96,48 @@ int main() {
     assert(restoredV4Output.halted());
     assert(restoredV4Output.deviceOutput() == "K");
 
+    // Reject invalid snapshots before opening the destination, preserving an existing checkpoint.
+    const auto savePreflightPath = std::filesystem::temp_directory_path() / "nexa-state-v5-save-preflight.vm";
+    const auto writeSentinel = [&] {
+        std::ofstream sentinel(savePreflightPath, std::ios::binary | std::ios::trunc);
+        assert(sentinel);
+        sentinel << "known-good-checkpoint";
+        sentinel.flush();
+        assert(sentinel);
+    };
+    const auto assertSentinelPreserved = [&] {
+        std::ifstream sentinel(savePreflightPath, std::ios::binary);
+        assert(sentinel);
+        const std::string actual((std::istreambuf_iterator<char>(sentinel)),
+                                 std::istreambuf_iterator<char>());
+        assert(actual == "known-good-checkpoint");
+    };
+    writeSentinel();
+    nexa::VM oversizedSave(1024);
+    oversizedSave.loadProgram({{nexa::Opcode::Halt, 0}});
+    oversizedSave.queueKeyboardInput(std::string(1024 * 1024 + 1, 'x'));
+    bool rejectedOversizedSave = false;
+    try {
+        oversizedSave.saveState(savePreflightPath.string());
+    } catch (const std::runtime_error&) {
+        rejectedOversizedSave = true;
+    }
+    assert(rejectedOversizedSave);
+    assertSentinelPreserved();
+
+    writeSentinel();
+    nexa::VM invalidDebugState(1024);
+    invalidDebugState.loadProgram({{nexa::Opcode::Halt, 0}});
+    invalidDebugState.setBreakpoint(1); // Outside the one-instruction program.
+    bool rejectedInvalidDebugState = false;
+    try {
+        invalidDebugState.saveState(savePreflightPath.string());
+    } catch (const std::runtime_error&) {
+        rejectedInvalidDebugState = true;
+    }
+    assert(rejectedInvalidDebugState);
+    assertSentinelPreserved();
+
     // Reject oversized keyboard queues before allocating and leave live state untouched.
     const auto oversizedKeyboardPath = std::filesystem::temp_directory_path() / "nexa-state-v5-oversized-keyboard.vm";
     std::filesystem::copy_file(inputPath, oversizedKeyboardPath,
@@ -301,5 +343,6 @@ int main() {
     std::remove(retryPath.string().c_str());
     std::remove(transactionalPath.string().c_str());
     std::remove(oversizedKeyboardPath.string().c_str());
+    std::remove(savePreflightPath.string().c_str());
     return 0;
 }
