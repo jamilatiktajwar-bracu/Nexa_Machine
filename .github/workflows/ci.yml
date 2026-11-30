@@ -51,6 +51,7 @@ jobs:
         if: runner.os == 'Windows'
         id: vcpkg-cache
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/vcpkg-binary-cache
           key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', '**/vcpkg.json', '**/vcpkg-configuration.json') }}
@@ -62,6 +63,7 @@ jobs:
       - name: Save vcpkg binary packages after OpenSSL install (Windows)
         if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/vcpkg-binary-cache
           key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', '**/vcpkg.json', '**/vcpkg-configuration.json') }}
