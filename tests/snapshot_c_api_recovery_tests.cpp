@@ -102,6 +102,7 @@ int main(int argc, char** argv) {
     nexa_context_destroy(setup);
 
     for (const int failpoint : {3, 4}) {
+        for (int repetition = 0; repetition < 3; ++repetition) {
         const int childStatus = nexa_test::runChildProcess(
             argv[0], {"--restore-crash-child", std::to_string(failpoint)});
         const int expectedStatus = failpoint == 3 ? 83 : 84;
@@ -151,6 +152,7 @@ int main(int argc, char** argv) {
             std::cerr << "new session did not restore pre-transaction RAM and disk at failpoint "
                       << failpoint << '\n';
             return 7;
+            }
         }
     }
 
