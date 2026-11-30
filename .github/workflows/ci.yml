@@ -24,7 +24,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Qt6 (Linux)
         if: runner.os == 'Linux'
         run: sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | xargs -r sudo rm -f; sudo apt-get update; sudo apt-get install -y qt6-base-dev xvfb libssl-dev
@@ -162,7 +162,7 @@ jobs:
           if ($actual -ne $parts[0]) { throw 'Windows package checksum verification failed' }
           if (-not (Get-Content release/BUILDINFO.txt -Raw).Contains('${{ github.sha }}')) { throw 'BUILDINFO commit does not match workflow SHA' }
       - name: Upload package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-desktop-${{ runner.os }}
           path: release/*
@@ -176,7 +176,7 @@ jobs:
     timeout-minutes: 75
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Android SDK/NDK setup
         shell: bash
         run: |
@@ -191,7 +191,7 @@ jobs:
           "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'emulator' 'platform-tools' 'system-images;android-34;default;x86_64'
       - name: Build Android native core
         run: cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DNEXA_BUILD_HOST_TOOLS=OFF -DNEXA_BUILD_GUI=OFF -DBUILD_TESTING=OFF && cmake --build build-android --config Release --parallel
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -207,7 +207,7 @@ jobs:
           sha256sum app-debug.apk > SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Upload Android APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-android-debug-apk
           path: |
@@ -244,7 +244,7 @@ jobs:
           script: bash .github/scripts/android-emulator-recovery.sh
       - name: Upload Android emulator diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-android-emulator-diagnostics
           path: |
@@ -257,7 +257,7 @@ jobs:
     timeout-minutes: 60
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build iOS VM core
@@ -296,7 +296,7 @@ jobs:
           xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests -resultBundlePath NexaMachineUITests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Upload simulator app and UI test evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-ios-simulator-and-test-results
           path: |
@@ -309,8 +309,8 @@ jobs:
     timeout-minutes: 75
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -359,7 +359,7 @@ jobs:
           (cd release/android && sha256sum app-release.apk app-release.aab > SHA256SUMS && sha256sum --check SHA256SUMS)
           grep -q 'Signer' "$RUNNER_TEMP/android-apk-signature.txt"
       - name: Upload signed Android artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-android-signed-apk-aab
           path: release/android/*
@@ -370,7 +370,7 @@ jobs:
     timeout-minutes: 75
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Import Apple distribution certificate and provisioning profile
@@ -427,7 +427,7 @@ jobs:
           cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
           (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
       - name: Upload signed iOS archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-ios-signed-xcarchive
           path: release/ios/*
