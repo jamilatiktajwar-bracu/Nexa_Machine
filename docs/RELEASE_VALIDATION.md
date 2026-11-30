@@ -62,7 +62,7 @@ The `workflow_dispatch` trigger includes a `build_signed_mobile` boolean input, 
 - `NEXA_ANDROID_KEY_ALIAS`: release key alias.
 - `NEXA_ANDROID_KEY_PASSWORD`: release key password.
 
-The job runs `bundleRelease` and `assembleRelease`, verifies the APK with `apksigner`, verifies the AAB with `jarsigner`, and publishes SHA-256 checksums with the signed artifacts.
+The job runs `bundleRelease` and `assembleRelease`, verifies the APK with `apksigner`, verifies the AAB with `jarsigner`, and publishes SHA-256 checksums with the signed artifacts. When both signed mobile jobs succeed on the same workflow-dispatch run, `signed-artifact-integrity` downloads the signed APK/AAB and iOS `.xcarchive` again, verifies their SHA-256 manifests and archive structure, and checks the signed iOS Team ID evidence is included in the checksum manifest.
 
 ### iOS archive secrets
 - `NEXA_IOS_DISTRIBUTION_P12_BASE64`: base64-encoded Apple Distribution certificate and private key in PKCS#12 format.
