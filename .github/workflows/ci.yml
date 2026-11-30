@@ -54,10 +54,32 @@ jobs:
         run: cmake -S . -B build -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=ON -DNEXA_REQUIRE_GUI=ON -DQt6_DIR="$env:QT_ROOT_DIR/lib/cmake/Qt6" -DOPENSSL_ROOT_DIR="$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
       - name: Build
         run: cmake --build build --config Release --parallel
+      - name: Configure Windows crash dump capture
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dumpDir = Join-Path $env:RUNNER_TEMP 'NexaWindowsDumps'
+          New-Item -ItemType Directory -Force -Path $dumpDir | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\nexa_snapshot_c_api_recovery_tests.exe'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -Value $dumpDir -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -Value 10 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
+          "NEXA_WINDOWS_DUMP_DIR=$dumpDir" >> $env:GITHUB_ENV
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Repeat snapshot crash-recovery tests
         run: ctest --test-dir build -C Release --output-on-failure --repeat until-fail:3 -R "nexa_snapshot_journal_tests|nexa_snapshot_c_api_recovery_tests"
+      - name: Upload Windows crash dump and symbols
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v5
+        with:
+          name: nexa-windows-crash-diagnostics
+          path: |
+            ${{ runner.temp }}/NexaWindowsDumps/**
+            build/Release/nexa_snapshot_c_api_recovery_tests.pdb
+            build/Release/nexa_vm_core.pdb
+          if-no-files-found: warn
       - name: GUI launch and restart smoke (Linux)
         if: runner.os == 'Linux'
         shell: bash
