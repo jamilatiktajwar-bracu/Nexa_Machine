@@ -22,6 +22,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 ### 3. Mobile build and lifecycle
 - [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, AndroidJUnit native VM and fresh-context snapshot tests; the external emulator shell harness then exercises launcher startup, waits for the synchronous durable `ON_STOP` bundle commit (including a valid `NEXA_BUNDLE 2` manifest), repeats force-stop/relaunch recovery, and verifies final "Workspace restored" state after AndroidJUnitRunner exits.
 - [ ] iOS: simulator app build and launch smoke; XCTest UI lifecycle test backgrounds, terminates and relaunches the app; archive with signing configured separately. CI uploads the .xcresult; wait for a green run before marking this passed.
+- Android CI dependency resilience: setup-java restores the Gradle dependency cache, and `.github/scripts/gradle-retry.sh` retries only transient repository/network failures (HTTP 429/502/503/504, timeouts, connection resets, and temporary DNS failures). Compilation, configuration, and other non-transient errors fail immediately; record all retry attempts in the workflow log.
 - [ ] Record signing identity, provisioning profile, bundle identifier, and artifact SHA-256 for signed deliverables. Never report signed artifacts unless the signing job completed and the signature was inspected.
 
 ### 4. Recovery and storage integrity
