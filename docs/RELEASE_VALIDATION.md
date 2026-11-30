@@ -31,6 +31,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Repeated save/restore cycles; the desktop CI matrix now repeats the snapshot journal and C API crash-recovery tests three times per OS. Review the run result and test logs before marking this passed.
 - [ ] Snapshot journal validation rejects target/backup aliasing, duplicate target or backup paths, journal-control and sidecar collisions, stale rollback staging files, and verifies complete sidecar mappings before changing disk files. Relative-path recovery must remain stable across working-directory changes.
 - [ ] Direct single-disk journal recovery rejects missing/corrupt rollback images without changing target bytes, preserves the journal and backup for repair, and succeeds on retry after restoring the backup.
+- [ ] Journal parser rejects invalid magic/version/phase, excessive entry counts, truncated entries, and trailing data before any recovery mutation.
 - [ ] A durable VM commit marker must never be accepted alongside a PREPARED disk coordinator; C API restart recovery must reject that contradiction without changing disk images or deleting rollback material.
 
 ### 5. Release artifacts
