@@ -345,10 +345,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle.kts
+            mobile/android/gradle.properties
       - name: Install Gradle
         run: curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip && unzip -q /tmp/gradle.zip -d /tmp && echo /tmp/gradle-8.9/bin >> "$GITHUB_PATH"
-      - name: Build Android debug APK
-        run: gradle -p mobile/android assembleDebug
+      - name: Build Android debug APK with transient repository retry
+        run: bash .github/scripts/gradle-retry.sh assembleDebug
       - name: Generate and verify Android APK checksum
         shell: bash
         run: |
@@ -464,6 +468,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle.kts
+            mobile/android/gradle.properties
       - name: Install Android SDK, NDK and Gradle
         shell: bash
         run: |
@@ -496,7 +504,7 @@ jobs:
           printf '%s' "$NEXA_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
           export NEXA_ANDROID_KEYSTORE_PATH="$KEYSTORE_PATH"
-          gradle -p mobile/android bundleRelease assembleRelease
+          bash .github/scripts/gradle-retry.sh bundleRelease assembleRelease
           APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
           AAB="mobile/android/app/build/outputs/bundle/release/app-release.aab"
           test -s "$APK" && test -s "$AAB"
