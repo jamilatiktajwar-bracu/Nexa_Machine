@@ -47,9 +47,10 @@ jobs:
           $cacheDir = Join-Path $env:RUNNER_TEMP 'vcpkg-binary-cache'
           New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
           "VCPKG_DEFAULT_BINARY_CACHE=$cacheDir" >> $env:GITHUB_ENV
-      - name: Cache vcpkg binary packages (Windows)
+      - name: Restore vcpkg binary packages (Windows)
         if: runner.os == 'Windows'
-        uses: actions/cache@v6
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/vcpkg-binary-cache
           key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', '**/vcpkg.json', '**/vcpkg-configuration.json') }}
@@ -58,6 +59,12 @@ jobs:
       - name: Install OpenSSL (Windows)
         if: runner.os == 'Windows'
         run: vcpkg install openssl:x64-windows
+      - name: Save vcpkg binary packages after OpenSSL install (Windows)
+        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt', '**/vcpkg.json', '**/vcpkg-configuration.json') }}
       - name: Configure Linux
         if: runner.os == 'Linux'
         run: cmake -S . -B build -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=ON -DNEXA_REQUIRE_GUI=ON
