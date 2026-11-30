@@ -130,7 +130,15 @@ class UploadedArtifactVerifierTests(unittest.TestCase):
             }],
         }
         (directory / "NexaMachine.spdx.json").write_text(json.dumps(document), encoding="utf-8")
-        write_manifest(directory, ["NexaMachine.spdx.json"])
+        grype = {
+            "matches": [{
+                "vulnerability": {"id": "CVE-2026-12345", "severity": "High"},
+                "artifact": {"name": "example-lib", "version": "1.2.3"},
+            }],
+            "ignoredMatches": [],
+        }
+        (directory / "NexaMachine.grype.json").write_text(json.dumps(grype), encoding="utf-8")
+        write_manifest(directory, ["NexaMachine.spdx.json", "NexaMachine.grype.json"])
 
     def test_all_uploaded_artifact_types_pass(self) -> None:
         completed = VERIFIER.verify_tree(self.root, COMMIT)
@@ -166,8 +174,15 @@ class UploadedArtifactVerifierTests(unittest.TestCase):
     def test_invalid_spdx_document_is_rejected(self) -> None:
         sbom = self.root / "source-sbom" / "NexaMachine.spdx.json"
         sbom.write_text(json.dumps({"spdxVersion": "SPDX-3.0"}))
-        write_manifest(sbom.parent, ["NexaMachine.spdx.json"])
+        write_manifest(sbom.parent, ["NexaMachine.spdx.json", "NexaMachine.grype.json"])
         with self.assertRaisesRegex(VERIFIER.IntegrityError, "Invalid source SPDX SBOM"):
+            VERIFIER.verify_tree(self.root, COMMIT)
+
+    def test_invalid_grype_report_is_rejected(self) -> None:
+        report = self.root / "source-sbom" / "NexaMachine.grype.json"
+        report.write_text(json.dumps({"matches": "not-an-array"}))
+        write_manifest(report.parent, ["NexaMachine.spdx.json", "NexaMachine.grype.json"])
+        with self.assertRaisesRegex(VERIFIER.IntegrityError, "Invalid Grype report"):
             VERIFIER.verify_tree(self.root, COMMIT)
 
 
