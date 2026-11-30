@@ -71,8 +71,9 @@ class SignedArtifactVerifierTests(unittest.TestCase):
     def test_missing_team_identity_evidence_is_rejected(self) -> None:
         signature = self.root / "ios" / "ios-signature.txt"
         signature.write_text("Identifier=org.nexa.machine\n", encoding="utf-8")
+        write_manifest(self.root / "ios", ["NexaMachine.xcarchive.zip", "ios-signature.txt"])
         with self.assertRaisesRegex(ValueError, "Team ID evidence"):
-            VERIFIER.verify(self.root / "ios", {"NexaMachine.xcarchive.zip"})
+            VERIFIER.verify(self.root / "ios", {"NexaMachine.xcarchive.zip", "ios-signature.txt"})
 
     def test_incomplete_manifest_is_rejected(self) -> None:
         write_manifest(self.root / "android", ["app-release.apk"])
