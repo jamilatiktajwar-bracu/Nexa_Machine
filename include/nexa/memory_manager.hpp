@@ -49,6 +49,10 @@ public:
     [[nodiscard]] std::size_t allocationRecoverySuccesses() const noexcept{return allocationRecoverySuccesses_;}
     [[nodiscard]] std::size_t allocationRecoveryFailures() const noexcept{return allocationRecoveryFailures_;}
     [[nodiscard]] std::size_t pageFaults() const noexcept{return pageFaults_;}
+    [[nodiscard]] std::size_t pageFaults(std::uint32_t pid) const noexcept {
+        const auto it=pageFaultsByAddressSpace_.find(pid);
+        return it==pageFaultsByAddressSpace_.end()?0:it->second;
+    }
     void flushTlb() const noexcept;
     void invalidateTlb(std::uint32_t pid) const noexcept;
     [[nodiscard]] std::size_t tlbHits() const noexcept{return tlbHits_;}
@@ -71,6 +75,7 @@ private:
     mutable std::unordered_map<std::uint64_t,PageMapping> tlb_;
     mutable std::size_t tlbHits_{0},tlbMisses_{0};
     mutable std::size_t pageFaults_{0};
+    mutable std::map<std::uint32_t,std::size_t> pageFaultsByAddressSpace_;
     mutable std::uint64_t accessClock_{0};
     std::size_t swappedPages_{0},swapIns_{0},swapOuts_{0};
     std::string swapFilePath_;

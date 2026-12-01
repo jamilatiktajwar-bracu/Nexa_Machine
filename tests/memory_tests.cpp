@@ -42,10 +42,12 @@ int main(){
  CHECK(swapped.read(7,512)==0);
  CHECK(swapped.swappedPages()==1&&swapped.swapOuts()==1);
  CHECK(swapped.read(7,256)==0xB1);
+ CHECK(swapped.pageFaults(7)==1&&swapped.pageFaults()==1);
  CHECK(swapped.swapIns()==1);
  swapped.write(7,256,0xB2);
  CHECK(swapped.read(7,256)==0xB2);
  swapped.destroyAddressSpace(7);
+ CHECK(swapped.pageFaults(7)==0&&swapped.pageFaults()==1);
  MEMORY_TEST_TRACE("swap paging passed");
  CHECK(swapped.freeFrames()==swapped.totalFrames());
 

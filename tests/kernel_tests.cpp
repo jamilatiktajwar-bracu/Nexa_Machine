@@ -667,6 +667,7 @@ int main() {
         CHECK(process.residentPages==1);
         CHECK(process.swappedPages==0);
         CHECK(process.residentBytes==nexa::VirtualMemoryManager::PageSize);
+        CHECK(process.pageFaults==0);
     }
     pagingKernel.run();
     CHECK(pagingKernel.memoryManager().read(pagingPid,200,nexa::MemoryAccess::Kernel)==90);
@@ -677,8 +678,20 @@ int main() {
         CHECK(process.residentPages==2);
         CHECK(process.swappedPages==0);
         CHECK(process.residentBytes==2*nexa::VirtualMemoryManager::PageSize);
+        CHECK(process.pageFaults==1);
     }
     CHECK(pagingKernel.memoryManager().pageFaults()>=1);
+    nexa::NexaShell pagingShell(pagingKernel);
+    CHECK(pagingShell.execute("ps").find("page_faults=1")!=std::string::npos);
+    const auto noFaultPeerPid=pagingKernel.spawn("no-fault-peer",nexa::Executable{0,{
+        {nexa::Opcode::Halt,0}}});
+    pagingKernel.run();
+    bool peerFaultIsolation=false;
+    for(const auto& process:pagingKernel.processes()) {
+        if(process.pid==pagingPid) peerFaultIsolation=process.pageFaults==1;
+        if(process.pid==noFaultPeerPid) peerFaultIsolation=peerFaultIsolation&&process.pageFaults==0;
+    }
+    CHECK(peerFaultIsolation);
     CHECK(pagingKernel.takeConsoleOutput()=="Z");
     const auto executeFaultPid=pagingKernel.spawn("execute-protection",nexa::Executable{0,{
         {nexa::Opcode::Halt,0}}});
@@ -703,6 +716,20 @@ int main() {
     for(const auto& p:pagingKernel.processes())
         if(p.pid==protectedPid) protectedFault=p.state==nexa::ProcessState::Faulted&&p.faultReason.find("supervisor-only")!=std::string::npos;
     CHECK(protectedFault);
+    // Executable address spaces can page in code as well as data. Verify that
+    // those faults are included in the process-level snapshot.
+    nexa::NexaKernel codePagingKernel(256);
+    std::vector<nexa::Instruction> largeCode(2200,{nexa::Opcode::Inc,0});
+    largeCode.push_back({nexa::Opcode::Halt,0});
+    const auto codePagingPid=codePagingKernel.spawn("code-paging",nexa::Executable{0,std::move(largeCode)});
+    codePagingKernel.run();
+    bool codeFaultsReported=false;
+    for(const auto& process:codePagingKernel.processes())
+        if(process.pid==codePagingPid)
+            codeFaultsReported=process.state==nexa::ProcessState::Halted&&process.pageFaults>0;
+    CHECK(codeFaultsReported);
+    CHECK(codePagingKernel.memoryManager().pageFaults()>0);
+
     nexa::NexaKernel reclaimKernel(1024);
     const auto freeBefore=reclaimKernel.memoryManager().freeFrames();
     const auto reclaimPid=reclaimKernel.spawn("reclaim",nexa::Executable{0,{
