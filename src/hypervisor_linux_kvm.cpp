@@ -108,6 +108,24 @@ public:
         ::close(pipefd[0]);
         if (n>0) { ::waitpid(child,nullptr,0);return OperationResult::failure(std::string("QEMU exec failed: ")+std::strerror(execErr)); }
         pid_=child; state_=RuntimeState::Running;
+        // Catch immediate QEMU startup failures (bad device arguments, missing
+        // runtime libraries, etc.) instead of reporting a false running state.
+        for (int attempt=0; attempt<4; ++attempt) {
+            int status=0;
+            const auto observed=::waitpid(pid_, &status, WNOHANG);
+            if (observed == pid_) {
+                pid_=-1;
+                state_=(WIFEXITED(status) && WEXITSTATUS(status)==0)
+                    ? RuntimeState::Stopped : RuntimeState::Failed;
+                return OperationResult::failure("QEMU exited immediately after launch");
+            }
+            if (observed < 0 && errno == ECHILD) {
+                pid_=-1;
+                state_=RuntimeState::Failed;
+                return OperationResult::failure("QEMU child process could not be observed");
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
         return OperationResult::ok("QEMU/KVM process launched; guest boot is asynchronous");
     }
     OperationResult pause() override { if(state()!=RuntimeState::Running||pid_<=0)return OperationResult::failure("VM is not running"); if(::kill(pid_,SIGSTOP)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Paused;return OperationResult::ok("VM paused"); }
