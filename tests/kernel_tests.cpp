@@ -707,6 +707,20 @@ int main() {
     for(const auto& p:pagingKernel.processes())
         if(p.pid==protectedPid) protectedFault=p.state==nexa::ProcessState::Faulted&&p.faultReason.find("supervisor-only")!=std::string::npos;
     CHECK(protectedFault);
+    // Executable address spaces can page in code as well as data. Verify that
+    // those faults are included in the process-level snapshot.
+    nexa::NexaKernel codePagingKernel(256);
+    std::vector<nexa::Instruction> largeCode(2200,{nexa::Opcode::Inc,0});
+    largeCode.push_back({nexa::Opcode::Halt,0});
+    const auto codePagingPid=codePagingKernel.spawn("code-paging",nexa::Executable{0,std::move(largeCode)});
+    codePagingKernel.run();
+    bool codeFaultsReported=false;
+    for(const auto& process:codePagingKernel.processes())
+        if(process.pid==codePagingPid)
+            codeFaultsReported=process.state==nexa::ProcessState::Halted&&process.pageFaults>0;
+    CHECK(codeFaultsReported);
+    CHECK(codePagingKernel.memoryManager().pageFaults()>0);
+
     nexa::NexaKernel reclaimKernel(1024);
     const auto freeBefore=reclaimKernel.memoryManager().freeFrames();
     const auto reclaimPid=reclaimKernel.spawn("reclaim",nexa::Executable{0,{
