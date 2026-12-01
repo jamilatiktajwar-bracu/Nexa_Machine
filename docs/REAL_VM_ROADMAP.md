@@ -26,7 +26,8 @@ has not yet been verified on a KVM-capable host in this project.
 - Add configurable serial console/monitor socket and guest boot-state detection.
 - Add process lifecycle tests using a controllable test executable.
 - Run a real ISO smoke test on a KVM-enabled Linux host and publish evidence.
-- Harden process exit observation, paused-process termination, and RAM alignment validation (latest changes).\n- Better lifecycle integration tests and graceful guest ACPI shutdown.
+- Harden process exit observation, paused-process termination, and RAM alignment validation (latest changes).
+- Better lifecycle integration tests and graceful guest ACPI shutdown.
 
 ### M2 — Configuration and manager
 - Versioned persistent VM configuration (JSON), schema validation, atomic save.
