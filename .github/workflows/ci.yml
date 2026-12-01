@@ -25,6 +25,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+      - name: Test Android Gradle retry helper
+        if: runner.os == 'Linux'
+        run: bash tests/gradle_retry_helper_tests.sh
+      - name: Test uploaded-artifact verifier
+        if: runner.os == 'Linux'
+        run: |
+          python3 tests/verify_uploaded_artifacts_tests.py
+          python3 tests/verify_signed_artifacts_tests.py
       - name: Install Qt6 (Linux)
         if: runner.os == 'Linux'
         run: sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | xargs -r sudo rm -f; sudo apt-get update; sudo apt-get install -y qt6-base-dev xvfb libssl-dev
@@ -284,8 +292,13 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          pkg=$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)
-          (cd release && sha256sum "$(basename "$pkg")" > SHA256SUMS)
+          (
+            cd release
+            shopt -s nullglob
+            archives=( *.tar.gz *.zip )
+            (("${#archives[@]}" > 0))
+            sha256sum -- "${archives[@]}" > SHA256SUMS
+          )
           printf 'NexaMachine\nRef: %s\nCommit: %s\nPlatform: %s\n' '${{ github.ref_name }}' '${{ github.sha }}' '${{ runner.os }}' > release/BUILDINFO.txt
       - name: Generate release metadata (Windows)
         if: runner.os == 'Windows'
@@ -345,10 +358,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle.kts
+            mobile/android/gradle.properties
       - name: Install Gradle
         run: curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip && unzip -q /tmp/gradle.zip -d /tmp && echo /tmp/gradle-8.9/bin >> "$GITHUB_PATH"
-      - name: Build Android debug APK
-        run: gradle -p mobile/android assembleDebug
+      - name: Build Android debug APK with transient repository retry
+        run: bash .github/scripts/gradle-retry.sh assembleDebug
       - name: Generate and verify Android APK checksum
         shell: bash
         run: |
@@ -454,6 +471,43 @@ jobs:
             mobile/ios/SHA256SUMS
             mobile/ios/NexaMachineUITests.xcresult
           if-no-files-found: warn
+  artifact-integrity:
+    name: Verify downloaded release artifacts
+    needs: [desktop, mobile, ios-simulator]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download Linux desktop package
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-desktop-Linux
+          path: artifacts/desktop-linux
+      - name: Download Windows desktop package
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-desktop-Windows
+          path: artifacts/desktop-windows
+      - name: Download macOS package and app bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-desktop-macOS
+          path: artifacts/desktop-macos
+      - name: Download Android debug APK
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-android-debug-apk
+          path: artifacts/android-debug
+      - name: Download iOS simulator app and test evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-ios-simulator-and-test-results
+          path: artifacts/ios-simulator
+      - name: Verify checksums, archive contents, and build identity
+        env:
+          NEXA_EXPECTED_COMMIT: ${{ github.sha }}
+        run: python3 .github/scripts/verify-uploaded-artifacts.py --root artifacts --commit "$NEXA_EXPECTED_COMMIT"
+
   android-signed-release:
     if: github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile
     timeout-minutes: 75
@@ -464,6 +518,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/**/*.gradle.kts
+            mobile/android/gradle.properties
       - name: Install Android SDK, NDK and Gradle
         shell: bash
         run: |
@@ -496,7 +554,7 @@ jobs:
           printf '%s' "$NEXA_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
           export NEXA_ANDROID_KEYSTORE_PATH="$KEYSTORE_PATH"
-          gradle -p mobile/android bundleRelease assembleRelease
+          bash .github/scripts/gradle-retry.sh bundleRelease assembleRelease
           APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
           AAB="mobile/android/app/build/outputs/bundle/release/app-release.aab"
           test -s "$APK" && test -s "$AAB"
@@ -575,7 +633,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/release/ios"
           ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE_PATH" "$GITHUB_WORKSPACE/release/ios/NexaMachine.xcarchive.zip"
           cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
-          (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
+          (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip ios-signature.txt > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
       - name: Upload signed iOS archive
         uses: actions/upload-artifact@v7
         with:
@@ -589,4 +647,25 @@ jobs:
           if [ -n "${NEXA_IOS_KEYCHAIN_PATH:-}" ]; then
             security delete-keychain "$NEXA_IOS_KEYCHAIN_PATH" || true
           fi
+
+  signed-artifact-integrity:
+    name: Verify downloaded signed mobile artifacts
+    needs: [android-signed-release, ios-signed-archive]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_signed_mobile && needs.android-signed-release.result == 'success' && needs.ios-signed-archive.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download signed Android APK and AAB
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-android-signed-apk-aab
+          path: artifacts/android
+      - name: Download signed iOS archive and signature evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: nexa-ios-signed-xcarchive
+          path: artifacts/ios
+      - name: Verify signed artifact checksums and archive structure
+        run: python3 .github/scripts/verify-signed-artifacts.py
 

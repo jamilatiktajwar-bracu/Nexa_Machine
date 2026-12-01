@@ -22,6 +22,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 ### 3. Mobile build and lifecycle
 - [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, AndroidJUnit native VM and fresh-context snapshot tests; the external emulator shell harness then exercises launcher startup, waits for the synchronous durable `ON_STOP` bundle commit (including a valid `NEXA_BUNDLE 2` manifest), repeats force-stop/relaunch recovery, and verifies final "Workspace restored" state after AndroidJUnitRunner exits.
 - [ ] iOS: simulator app build and launch smoke; XCTest UI lifecycle test backgrounds, terminates and relaunches the app; archive with signing configured separately. CI uploads the .xcresult; wait for a green run before marking this passed.
+- Android CI dependency resilience: setup-java restores the Gradle dependency cache, and `.github/scripts/gradle-retry.sh` retries only transient repository/network failures (HTTP 429/502/503/504, timeouts, connection resets, and temporary DNS failures). Compilation, configuration, and other non-transient errors fail immediately. `tests/gradle_retry_helper_tests.sh` simulates both a recoverable 429 and a permanent compilation failure; the Linux desktop CI job runs this regression test before the platform build.
 - [ ] Record signing identity, provisioning profile, bundle identifier, and artifact SHA-256 for signed deliverables. Never report signed artifacts unless the signing job completed and the signature was inspected.
 
 ### 4. Recovery and storage integrity
@@ -38,7 +39,7 @@ This checklist separates source-level features, automated CI evidence, and relea
 ### 5. Release artifacts
 - [ ] Clean build from a fresh checkout.
 - [ ] Package listing and install/launch verification on the target OS.
-- [ ] Desktop packages, the macOS `.app` ZIP, Android debug APK, and iOS simulator ZIP have SHA-256 generation and verification before upload; verify each uploaded artifact again after download.
+- [ ] Desktop packages, the macOS `.app` ZIP, Android debug APK, and iOS simulator ZIP have SHA-256 generation and verification before upload; the `artifact-integrity` CI job downloads all five platform artifacts again, verifies every listed digest and exact archive coverage, checks desktop build commit/platform metadata, inspects ZIP/TAR contents, and requires the iOS XCTest `.xcresult` evidence.
 - [ ] SBOM/dependency inventory and license notices included.
 - [ ] Release notes enumerate known limitations and supported host/architecture combinations.
 - [ ] Signing, notarization, and store submission are separately verified where applicable.
@@ -61,7 +62,7 @@ The `workflow_dispatch` trigger includes a `build_signed_mobile` boolean input, 
 - `NEXA_ANDROID_KEY_ALIAS`: release key alias.
 - `NEXA_ANDROID_KEY_PASSWORD`: release key password.
 
-The job runs `bundleRelease` and `assembleRelease`, verifies the APK with `apksigner`, verifies the AAB with `jarsigner`, and publishes SHA-256 checksums with the signed artifacts.
+The job runs `bundleRelease` and `assembleRelease`, verifies the APK with `apksigner`, verifies the AAB with `jarsigner`, and publishes SHA-256 checksums with the signed artifacts. When both signed mobile jobs succeed on the same workflow-dispatch run, `signed-artifact-integrity` downloads the signed APK/AAB and iOS `.xcarchive` again, verifies their SHA-256 manifests and archive structure, and checks the signed iOS Team ID evidence is included in the checksum manifest.
 
 ### iOS archive secrets
 - `NEXA_IOS_DISTRIBUTION_P12_BASE64`: base64-encoded Apple Distribution certificate and private key in PKCS#12 format.
