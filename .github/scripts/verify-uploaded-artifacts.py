@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from validate_sbom import validate_spdx
+from grype_validation import validate_grype_report
 
 
 class IntegrityError(RuntimeError):
@@ -167,14 +168,26 @@ def verify_tree(root: Path, commit: str) -> list[str]:
     completed.append("iOS simulator app and XCTest evidence")
 
     sbom_directory = root / "source-sbom"
-    verify_manifest(sbom_directory, {"NexaMachine.spdx.json"})
+    verify_manifest(
+        sbom_directory, {"NexaMachine.spdx.json", "NexaMachine.grype.json"}
+    )
     try:
         sbom_summary = validate_spdx(sbom_directory / "NexaMachine.spdx.json")
     except ValueError as exc:
         raise IntegrityError(f"Invalid source SPDX SBOM: {exc}") from exc
+    try:
+        grype_summary = validate_grype_report(
+            sbom_directory / "NexaMachine.grype.json"
+        )
+    except ValueError as exc:
+        raise IntegrityError(f"Invalid Grype report: {exc}") from exc
     completed.append(
         f"Source SPDX SBOM ({sbom_summary['packages']} packages, "
         f"{sbom_summary['files']} files)"
+    )
+    completed.append(
+        f"Grype scan report ({grype_summary['matches']} findings, "
+        f"{grype_summary['high']} high, {grype_summary['critical']} critical)"
     )
     return completed
 

@@ -34,6 +34,7 @@ jobs:
           python3 tests/verify_uploaded_artifacts_tests.py
           python3 tests/verify_signed_artifacts_tests.py
           python3 tests/validate_sbom_tests.py
+          python3 tests/grype_validation_tests.py
       - name: Install Qt6 (Linux)
         if: runner.os == 'Linux'
         run: sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | xargs -r sudo rm -f; sudo apt-get update; sudo apt-get install -y qt6-base-dev xvfb libssl-dev
@@ -490,18 +491,29 @@ jobs:
           output-file: release/NexaMachine.spdx.json
           upload-artifact: false
           upload-release-assets: false
-      - name: Validate and checksum SPDX document
+      - name: Scan SPDX SBOM for known vulnerabilities
+        uses: anchore/scan-action@v7
+        with:
+          sbom: release/NexaMachine.spdx.json
+          fail-build: false
+          severity-cutoff: high
+          output-format: json
+          output-file: release/NexaMachine.grype.json
+      - name: Validate Grype vulnerability report
+        run: python3 .github/scripts/grype_validation.py release/NexaMachine.grype.json
+      - name: Validate and checksum SPDX and Grype reports
         shell: bash
         run: |
           set -euo pipefail
           python3 .github/scripts/validate_sbom.py release/NexaMachine.spdx.json
-          (cd release && sha256sum NexaMachine.spdx.json > SHA256SUMS && sha256sum --check SHA256SUMS)
-      - name: Upload source SBOM and checksum
+          (cd release && sha256sum NexaMachine.spdx.json NexaMachine.grype.json > SHA256SUMS && sha256sum --check SHA256SUMS)
+      - name: Upload SPDX SBOM, Grype report, and checksums
         uses: actions/upload-artifact@v7
         with:
           name: nexa-source-sbom
           path: |
             release/NexaMachine.spdx.json
+            release/NexaMachine.grype.json
             release/SHA256SUMS
           if-no-files-found: error
 
