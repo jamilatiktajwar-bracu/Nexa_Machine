@@ -9,6 +9,18 @@ std::string valueFor(const std::string& text,const std::string& key) {
  auto start=text.find_first_not_of(" \t\r\n",colon+1);if(start==std::string::npos)return {};
  if(text[start]!=q) { auto end=text.find_first_of(",} \t\r\n",start);return text.substr(start,end==std::string::npos?text.size()-start:end-start); }
  std::string result; bool escaped=false;
+ auto appendUtf8=[&](std::uint32_t cp) {
+  if(cp<=0x7f) result.push_back(static_cast<char>(cp));
+  else if(cp<=0x7ff) { result.push_back(static_cast<char>(0xc0|(cp>>6))); result.push_back(static_cast<char>(0x80|(cp&0x3f))); }
+  else if(cp<=0xffff) { result.push_back(static_cast<char>(0xe0|(cp>>12))); result.push_back(static_cast<char>(0x80|((cp>>6)&0x3f))); result.push_back(static_cast<char>(0x80|(cp&0x3f))); }
+  else { result.push_back(static_cast<char>(0xf0|(cp>>18))); result.push_back(static_cast<char>(0x80|((cp>>12)&0x3f))); result.push_back(static_cast<char>(0x80|((cp>>6)&0x3f))); result.push_back(static_cast<char>(0x80|(cp&0x3f))); }
+ };
+ auto hex4=[&](std::size_t& pos)->std::uint32_t {
+  if(text.size()-pos<4) throw std::runtime_error("Incomplete JSON unicode escape");
+  std::uint32_t cp=0;
+  for(int j=0;j<4;++j) { char h=text[++pos]; unsigned v=h>='0'&&h<='9'?unsigned(h-'0'):h>='a'&&h<='f'?unsigned(h-'a'+10):h>='A'&&h<='F'?unsigned(h-'A'+10):16U; if(v>15) throw std::runtime_error("Invalid JSON unicode escape"); cp=(cp<<4)|v; }
+  return cp;
+ };
  for(std::size_t i=start+1;i<text.size();++i) {
   const unsigned char c=static_cast<unsigned char>(text[i]);
   if(escaped) {
