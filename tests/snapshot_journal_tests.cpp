@@ -203,7 +203,7 @@ trailing-data
     }
 
     // The Windows durable-flush path must preserve Unicode filesystem paths.
-    const auto unicodeFlushPath = root / fs::u8path(u8"journal-\u03bb-flush.txt");
+    const auto unicodeFlushPath = root / fs::path(u8"journal-\u03bb-flush.txt");
     write(unicodeFlushPath, "unicode durable flush");
     nexa::snapshot::syncFile(unicodeFlushPath);
     if (read(unicodeFlushPath) != "unicode durable flush") {
@@ -457,7 +457,7 @@ const int expectedGroupStatus = 85;
 int main(int argc, char** argv) {
     try { return runJournalTests(argc, argv); }
     catch (const std::exception& error) {
-        std::cerr << "Snapshot journal test threw: " << error.what() << '\\n';
+        std::cerr << "Snapshot journal test threw: " << error.what() << '\n';
         return 1;
     }
 }
