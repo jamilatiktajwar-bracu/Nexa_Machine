@@ -27,6 +27,17 @@ namespace {
 int snapshotRestoreFailpoint = 0;
 int snapshotSaveFailpoint = 0;
 #endif
+
+[[noreturn]] void terminateSnapshotProcess(unsigned int exitCode) noexcept {
+#ifdef _WIN32
+    // ExitProcess bypasses C/C++ exit handlers and returns the exact status
+    // code while terminating immediately at the Win32 process boundary.
+    ::ExitProcess(static_cast<UINT>(exitCode));
+#else
+    std::_Exit(static_cast<int>(exitCode));
+#endif
+    std::abort();
+}
 constexpr size_t MaxDiskRequestHistory = 4096;
 void rememberDiskRequest(NexaContext* c, const DiskRequest& request) {
     auto [it, inserted] = c->diskRequests.emplace(request.requestId, request);
@@ -363,11 +374,11 @@ const int result=guard(c,[&]{std::lock_guard<std::recursive_mutex> snapshotLock(
 bool recoveredPending=false;if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){(void)device;const auto pending=std::filesystem::path(path+".nexa-journal");if(std::filesystem::exists(pending)){nexa::snapshot::recover(pending);recoveredPending=true;}}if(recoveredPending){auto di=c->disks.find(id);if(di!=c->disks.end())for(const auto&[device,disk]:di->second){(void)device;disk->load();}}
 const auto rollbackDir=std::filesystem::path(std::string(diskDirectory)+".rollback");std::filesystem::remove_all(rollbackDir);std::filesystem::create_directories(rollbackDir);const auto rollbackVm=rollbackDir/"current.vm";auto&vm=c->sessions.machine(key);vm.saveState(rollbackVm.string());nexa::snapshot::syncFile(rollbackVm);nexa::snapshot::syncDirectory(rollbackDir);const auto coordinator=rollbackDir/"transaction.journal";std::vector<std::pair<std::filesystem::path,std::pair<std::filesystem::path,std::filesystem::path>>> groupFiles;if(pi!=c->diskPaths.end())for(const auto&[device,path]:pi->second){auto sidecar=std::filesystem::path(path+".nexa-journal");auto backup=rollbackDir/(std::string("device-")+std::to_string(device)+".disk");groupFiles.push_back({sidecar,{path,backup}});}nexa::snapshot::prepareGroup(coordinator,groupFiles);try{if(pi!=c->diskPaths.end()){for(const auto&[device,path]:pi->second){std::filesystem::copy_file(manifest.disks.at(device).file,path,std::filesystem::copy_options::overwrite_existing);nexa::snapshot::syncFile(path);nexa::snapshot::syncDirectory(std::filesystem::path(path).parent_path());}}
 #ifdef NEXA_ENABLE_TEST_HOOKS
-if(snapshotRestoreFailpoint==1)throw std::runtime_error("Injected snapshot restore failure after disk replacement");if(snapshotRestoreFailpoint==3)std::_Exit(83);
+if(snapshotRestoreFailpoint==1)throw std::runtime_error("Injected snapshot restore failure after disk replacement");if(snapshotRestoreFailpoint==3)terminateSnapshotProcess(83);
 #endif
 auto di=c->disks.find(id);if(di!=c->disks.end())for(const auto&[device,disk]:di->second)disk->load();vm.loadState(vmFile.string());c->sessions.adoptRestoredVmState(key);
 #ifdef NEXA_ENABLE_TEST_HOOKS
-if(snapshotRestoreFailpoint==2)throw std::runtime_error("Injected snapshot restore failure after VM load");if(snapshotRestoreFailpoint==4)std::_Exit(84);
+if(snapshotRestoreFailpoint==2)throw std::runtime_error("Injected snapshot restore failure after VM load");if(snapshotRestoreFailpoint==4)terminateSnapshotProcess(84);
 #endif
 }catch(...){
 try { nexa::snapshot::recover(coordinator); }
