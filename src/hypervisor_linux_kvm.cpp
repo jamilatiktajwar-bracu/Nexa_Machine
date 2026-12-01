@@ -1,0 +1,124 @@
+#include "nexa/hypervisor.hpp"
+
+#if defined(__linux__)
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <filesystem>
+#include <thread>
+#include <chrono>
+#include <algorithm>
+
+namespace nexa::hypervisor {
+namespace {
+std::string findQemu() {
+    for (const char* candidate : {"/usr/bin/qemu-system-x86_64", "/usr/local/bin/qemu-system-x86_64"}) {
+        if (::access(candidate, X_OK) == 0) return candidate;
+    }
+    const char* path = std::getenv("PATH");
+    if (!path) return {};
+    std::string paths(path);
+    std::size_t pos = 0;
+    while (pos <= paths.size()) {
+        const auto end = paths.find(':', pos);
+        const auto dir = paths.substr(pos, end == std::string::npos ? std::string::npos : end-pos);
+        const auto candidate = (std::filesystem::path(dir.empty()?".":dir) / "qemu-system-x86_64").string();
+        if (::access(candidate.c_str(), X_OK) == 0) return candidate;
+        if (end == std::string::npos) break;
+        pos = end + 1;
+    }
+    return {};
+}
+bool validConfig(const VmConfig& c, std::string& reason) {
+    if (c.name.empty()) { reason="VM name must not be empty"; return false; }
+    if (c.vcpuCount == 0 || c.vcpuCount > 256) { reason="vCPU count must be between 1 and 256"; return false; }
+    constexpr std::uint64_t minRam=128ULL*1024*1024, maxRam=1024ULL*1024*1024*1024;
+    if (c.memoryBytes < minRam || c.memoryBytes > maxRam) { reason="RAM must be between 128 MiB and 1 TiB"; return false; }
+    if (c.bootImagePath.empty() && c.diskImagePath.empty()) { reason="Specify a boot ISO or virtual disk image"; return false; }
+    if (!c.bootImagePath.empty() && (!std::filesystem::is_regular_file(c.bootImagePath) || !std::filesystem::exists(c.bootImagePath))) { reason="Boot image does not exist or is not a regular file"; return false; }
+    if (!c.diskImagePath.empty() && (!std::filesystem::is_regular_file(c.diskImagePath) || !std::filesystem::exists(c.diskImagePath))) { reason="Disk image does not exist or is not a regular file"; return false; }
+    return true;
+}
+}
+
+class LinuxKvmBackend final : public Backend {
+public:
+    ~LinuxKvmBackend() override { stop(); }
+    BackendCapabilities capabilities() const override {
+        const auto qemu=findQemu();
+        const bool kvm=::access("/dev/kvm", R_OK|W_OK)==0;
+        return {BackendKind::LinuxKvm, "QEMU/KVM (x86_64)", kvm && !qemu.empty(),
+                !qemu.empty(), false, !qemu.empty(),
+                qemu.empty() ? "qemu-system-x86_64 is not installed" :
+                (kvm ? "QEMU found; /dev/kvm is accessible" : "QEMU found, but /dev/kvm access is unavailable")};
+    }
+    RuntimeState state() const noexcept override {
+        if (pid_ <= 0) return state_;
+        int status=0;
+        const auto result=::waitpid(pid_, &status, WNOHANG);
+        if (result == pid_) {
+            pid_=-1;
+            state_ = (WIFEXITED(status) && WEXITSTATUS(status)==0) ? RuntimeState::Stopped : RuntimeState::Failed;
+        }
+        return state_;
+    }
+    OperationResult start(const VmConfig& c) override {
+        if (state()!=RuntimeState::Stopped || pid_>0) return OperationResult::failure("VM is not stopped");
+        std::string error;
+        if (!validConfig(c,error)) return OperationResult::failure(error);
+        const auto qemu=findQemu();
+        if (qemu.empty()) return OperationResult::failure("QEMU is missing; install qemu-system-x86");
+        if (::access("/dev/kvm", R_OK|W_OK)!=0) return OperationResult::failure("KVM unavailable or permission denied (/dev/kvm); refusing software-emulation fallback");
+        std::vector<std::string> args{qemu,"-enable-kvm","-machine","q35,accel=kvm","-cpu","host",
+            "-smp",std::to_string(c.vcpuCount),"-m",std::to_string(c.memoryBytes/(1024*1024))+"M",
+            "-name",c.name,"-display","gtk"};
+        if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
+        if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=raw,if=virtio"}); }
+        args.insert(args.end(),{"-nic","user,model=virtio-net-pci"});
+        std::vector<char*> argv; argv.reserve(args.size()+1);
+        for (auto& a:args) argv.push_back(a.data());
+        argv.push_back(nullptr);
+        int pipefd[2];
+        if (::pipe(pipefd)!=0) return OperationResult::failure(std::string("pipe failed: ")+std::strerror(errno));
+        ::fcntl(pipefd[1],F_SETFD,FD_CLOEXEC);
+        const pid_t child=::fork();
+        if (child<0) { ::close(pipefd[0]);::close(pipefd[1]);return OperationResult::failure(std::string("fork failed: ")+std::strerror(errno)); }
+        if (child==0) {
+            ::close(pipefd[0]);
+            ::execv(qemu.c_str(),argv.data());
+            const int e=errno;
+            (void)::write(pipefd[1],&e,sizeof(e));
+            _exit(127);
+        }
+        ::close(pipefd[1]);
+        int execErr=0;
+        const ssize_t n=::read(pipefd[0],&execErr,sizeof(execErr));
+        ::close(pipefd[0]);
+        if (n>0) { ::waitpid(child,nullptr,0);return OperationResult::failure(std::string("QEMU exec failed: ")+std::strerror(execErr)); }
+        pid_=child; state_=RuntimeState::Running;
+        return OperationResult::ok("QEMU/KVM process launched; guest boot is asynchronous");
+    }
+    OperationResult pause() override { if(state()!=RuntimeState::Running||pid_<=0)return OperationResult::failure("VM is not running"); if(::kill(pid_,SIGSTOP)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Paused;return OperationResult::ok("VM paused"); }
+    OperationResult resume() override { if(state()!=RuntimeState::Paused||pid_<=0)return OperationResult::failure("VM is not paused");if(::kill(pid_,SIGCONT)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Running;return OperationResult::ok("VM resumed");}
+    OperationResult requestShutdown() override { if(pid_<=0||state()==RuntimeState::Stopped)return OperationResult::failure("VM is not running");if(::kill(pid_,SIGTERM)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Stopping;return OperationResult::ok("Termination requested; QEMU may not translate this to guest ACPI shutdown");}
+    OperationResult stop() override {
+        if(pid_<=0){state_=RuntimeState::Stopped;return OperationResult::ok("VM already stopped");}
+        (void)::kill(pid_,SIGTERM);
+        for(int i=0;i<30;++i){int status=0;const auto r=::waitpid(pid_,&status,WNOHANG);if(r==pid_){pid_=-1;state_=RuntimeState::Stopped;return OperationResult::ok("QEMU stopped");}std::this_thread::sleep_for(std::chrono::milliseconds(100));}
+        (void)::kill(pid_,SIGKILL);int status=0;(void)::waitpid(pid_,&status,0);pid_=-1;state_=RuntimeState::Stopped;return OperationResult::ok("QEMU force-stopped after timeout");
+    }
+private:
+    mutable pid_t pid_{-1};
+    mutable RuntimeState state_{RuntimeState::Stopped};
+};
+std::unique_ptr<Backend> createLinuxKvmBackend(){return std::make_unique<LinuxKvmBackend>();}
+} // namespace nexa::hypervisor
+#else
+namespace nexa::hypervisor {
+std::unique_ptr<Backend> createLinuxKvmBackend(){return nullptr;}
+}
+#endif
