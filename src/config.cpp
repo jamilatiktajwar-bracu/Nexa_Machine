@@ -1,9 +1,17 @@
 #include "nexa/config.hpp"
+#include <charconv>
 #include <cstdint>
 #include <fstream>
 #include <stdexcept>
 namespace nexa {
 namespace {
+constexpr std::size_t MaxDiskBytes = 128U * 1024U * 1024U;
+std::size_t parseSize(const std::string& value, const char* field) {
+ if(value.empty()) throw std::runtime_error(std::string("Invalid config field: ")+field);
+ std::size_t parsed{}; const auto result=std::from_chars(value.data(),value.data()+value.size(),parsed);
+ if(result.ec!=std::errc{}||result.ptr!=value.data()+value.size()) throw std::runtime_error(std::string("Invalid config integer: ")+field);
+ return parsed;
+}
 std::string valueFor(const std::string& text,const std::string& key) {
  const char q=char(34); const auto k=text.find(q+key+q); if(k==std::string::npos)return {};
  const auto colon=text.find(':',k);if(colon==std::string::npos)return {};
@@ -69,13 +77,13 @@ MachineConfig MachineConfig::load(const std::string& path) {
  std::string text((std::istreambuf_iterator<char>(in)),{});MachineConfig c;
  auto n=valueFor(text,"name");if(!n.empty())c.name=n;
  auto d=valueFor(text,"disk_path");if(!d.empty())c.diskPath=d;
- auto r=valueFor(text,"ram_bytes");if(!r.empty())c.ramBytes=std::stoull(r);
- auto s=valueFor(text,"disk_bytes");if(!s.empty())c.diskBytes=std::stoull(s);
- if(c.ramBytes==0||c.ramBytes>65536||c.diskBytes==0)throw std::runtime_error("Invalid config sizes");
+ auto r=valueFor(text,"ram_bytes");if(!r.empty())c.ramBytes=parseSize(r,"ram_bytes");
+ auto s=valueFor(text,"disk_bytes");if(!s.empty())c.diskBytes=parseSize(s,"disk_bytes");
+ if(c.ramBytes==0||c.ramBytes>65536||c.diskBytes==0||c.diskBytes>MaxDiskBytes)throw std::runtime_error("Invalid config sizes");
  return c;
 }
 void MachineConfig::save(const std::string& path)const {
- if(name.empty()||diskPath.empty()||ramBytes==0||ramBytes>65536||diskBytes==0) throw std::invalid_argument("Invalid config values");
+ if(name.empty()||diskPath.empty()||ramBytes==0||ramBytes>65536||diskBytes==0||diskBytes>MaxDiskBytes) throw std::invalid_argument("Invalid config values");
  std::ofstream out(path,std::ios::binary|std::ios::trunc);if(!out)throw std::runtime_error("Cannot write config: "+path);
  out<<"{\n  \"name\": \""<<escapeJson(name)<<"\",\n"
     <<"  \"ram_bytes\": "<<ramBytes<<",\n"
