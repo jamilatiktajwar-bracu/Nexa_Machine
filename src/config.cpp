@@ -1,4 +1,5 @@
 #include "nexa/config.hpp"
+#include <cstdint>
 #include <fstream>
 #include <stdexcept>
 namespace nexa {
