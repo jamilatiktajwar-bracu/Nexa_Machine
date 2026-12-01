@@ -7,9 +7,40 @@ std::string valueFor(const std::string& text,const std::string& key) {
  const char q=char(34); const auto k=text.find(q+key+q); if(k==std::string::npos)return {};
  const auto colon=text.find(':',k);if(colon==std::string::npos)return {};
  auto start=text.find_first_not_of(" \t\r\n",colon+1);if(start==std::string::npos)return {};
- if(text[start]==q){auto end=text.find(q,start+1);if(end==std::string::npos)return {};return text.substr(start+1,end-start-1);}
- auto end=text.find_first_of(",} \t\r\n",start);return text.substr(start,end==std::string::npos?text.size()-start:end-start);
+ if(text[start]!=q) { auto end=text.find_first_of(",} \t\r\n",start);return text.substr(start,end==std::string::npos?text.size()-start:end-start); }
+ std::string result; bool escaped=false;
+ for(std::size_t i=start+1;i<text.size();++i) {
+  const unsigned char c=static_cast<unsigned char>(text[i]);
+  if(escaped) {
+   switch(c) {
+    case '"': case '\\': case '/': result.push_back(static_cast<char>(c)); break;
+    case 'b': result.push_back('\b'); break; case 'f': result.push_back('\f'); break;
+    case 'n': result.push_back('\n'); break; case 'r': result.push_back('\r'); break; case 't': result.push_back('\t'); break;
+    default: return {};
+   }
+   escaped=false; continue;
+  }
+  if(c=='\\') { escaped=true; continue; }
+  if(c=='"') return result;
+  if(c<0x20) return {};
+  result.push_back(static_cast<char>(c));
+ }
+ return {};
 }
+std::string escapeJson(const std::string& value) {
+ std::string out;
+ for(unsigned char c:value) {
+  switch(c) {
+   case '"': out += "\\\""; break;
+   case '\\': out += "\\\\"; break;
+   case '\b': out += "\\b"; break; case '\f': out += "\\f"; break;
+   case '\n': out += "\\n"; break; case '\r': out += "\\r"; break; case '\t': out += "\\t"; break;
+   default:
+    if(c<0x20) { constexpr char hex[]="0123456789abcdef"; out += "\\u00"; out.push_back(hex[c>>4]); out.push_back(hex[c&15]); }
+    else out.push_back(static_cast<char>(c));
+  }
+ }
+ return out;
 }
 MachineConfig MachineConfig::load(const std::string& path) {
  std::ifstream in(path);if(!in)throw std::runtime_error("Cannot open config: "+path);
@@ -22,8 +53,12 @@ MachineConfig MachineConfig::load(const std::string& path) {
  return c;
 }
 void MachineConfig::save(const std::string& path)const {
- std::ofstream out(path);if(!out)throw std::runtime_error("Cannot write config: "+path);
- const char q=char(34);
- out<<'{'<<q<<"name"<<q<<':'<<q<<name<<q<<','<<q<<"ram_bytes"<<q<<':'<<ramBytes<<','<<q<<"disk_path"<<q<<':'<<q<<diskPath<<q<<','<<q<<"disk_bytes"<<q<<':'<<diskBytes<<'}';
+ if(name.empty()||diskPath.empty()||ramBytes==0||ramBytes>65536||diskBytes==0) throw std::invalid_argument("Invalid config values");
+ std::ofstream out(path,std::ios::binary|std::ios::trunc);if(!out)throw std::runtime_error("Cannot write config: "+path);
+ out<<"{\n  \"name\": \""<<escapeJson(name)<<"\",\n"
+    <<"  \"ram_bytes\": "<<ramBytes<<",\n"
+    <<"  \"disk_path\": \""<<escapeJson(diskPath)<<"\",\n"
+    <<"  \"disk_bytes\": "<<diskBytes<<"\n}\n";
+ if(!out)throw std::runtime_error("Failed writing config: "+path);
 }
 }
