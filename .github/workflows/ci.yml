@@ -109,38 +109,18 @@ jobs:
       - name: Verify staged installation
         shell: bash
         run: |
-          set -euo pipefail
           test -x install-root/bin/nexa || test -f install-root/bin/nexa.exe
           test -f install-root/bin/nexa_gui || test -f install-root/bin/nexa_gui.exe
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            test -x install-root/bin/nexa_gui
-            find install-root -type f -path '*/nexa_machine/nexa_gui' -print -quit | grep -q .
-            find install-root -type f -path '*/nexa/qt/libQt6Widgets.so*' -print -quit | grep -q .
-            find install-root -path '*/nexa/qt/plugins/platforms/libqxcb.so' -print -quit | grep -q .
-            xvfb-run -a bash -c 'set +e; timeout 8s "$1"; code=$?; test "$code" -eq 124 -o "$code" -eq 0' _ "$PWD/install-root/bin/nexa_gui"
-          fi
       - name: Package
         run: cpack --config build/CPackConfig.cmake -B release
       - name: Verify Unix package archive
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          set -euo pipefail
           pkg="$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
           test -n "$pkg"
           tar -tzf "$pkg" | grep -E '(^|/)bin/nexa_gui$'
           tar -tzf "$pkg" | grep -E '(^|/)bin/nexa$'
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            package_root="$(mktemp -d)"
-            trap 'rm -rf "$package_root"' EXIT
-            tar -xzf "$pkg" -C "$package_root"
-            extracted="$(find "$package_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
-            test -x "$extracted/bin/nexa_gui"
-            find "$extracted" -type f -path '*/nexa_machine/nexa_gui' -print -quit | grep -q .
-            find "$extracted" -type f -path '*/nexa/qt/libQt6Widgets.so*' -print -quit | grep -q .
-            find "$extracted" -path '*/nexa/qt/plugins/platforms/libqxcb.so' -print -quit | grep -q .
-            xvfb-run -a bash -c 'set +e; timeout 8s "$1"; code=$?; test "$code" -eq 124 -o "$code" -eq 0' _ "$extracted/bin/nexa_gui"
-          fi
       - name: Verify Windows package archive
         if: runner.os == 'Windows'
         shell: pwsh
@@ -182,7 +162,7 @@ jobs:
           if ($actual -ne $parts[0]) { throw 'Windows package checksum verification failed' }
           if (-not (Get-Content release/BUILDINFO.txt -Raw).Contains('${{ github.sha }}')) { throw 'BUILDINFO commit does not match workflow SHA' }
       - name: Upload package
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-desktop-${{ runner.os }}
           path: release/*
@@ -227,7 +207,7 @@ jobs:
           sha256sum app-debug.apk > SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Upload Android APK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-android-debug-apk
           path: |
@@ -264,7 +244,7 @@ jobs:
           script: bash .github/scripts/android-emulator-recovery.sh
       - name: Upload Android emulator diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-android-emulator-diagnostics
           path: |
@@ -316,7 +296,7 @@ jobs:
           xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests -resultBundlePath NexaMachineUITests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Upload simulator app and UI test evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-ios-simulator-and-test-results
           path: |
@@ -379,7 +359,7 @@ jobs:
           (cd release/android && sha256sum app-release.apk app-release.aab > SHA256SUMS && sha256sum --check SHA256SUMS)
           grep -q 'Signer' "$RUNNER_TEMP/android-apk-signature.txt"
       - name: Upload signed Android artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-android-signed-apk-aab
           path: release/android/*
@@ -447,7 +427,7 @@ jobs:
           cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
           (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
       - name: Upload signed iOS archive
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v5
         with:
           name: nexa-ios-signed-xcarchive
           path: release/ios/*

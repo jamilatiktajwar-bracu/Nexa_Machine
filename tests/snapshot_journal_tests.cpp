@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iomanip>
 #include <string>
 
 static void write(const std::filesystem::path& p, const std::string& value) {
@@ -58,6 +59,104 @@ int runJournalTests(int argc, char** argv) {
     // normal test process so crash children never delete parent-owned files.
     fs::remove_all(root);
     fs::create_directories(root);
+
+    // Reject aliased or duplicate journal paths before touching any files.
+    const auto aliasTarget = root / "alias-target.img";
+    const auto aliasJournal = root / "alias-target.journal";
+    write(aliasTarget, "must-survive-invalid-journal");
+    bool selfAliasRejected = false;
+    try { (void)nexa::snapshot::prepare(aliasJournal, {{aliasTarget, aliasTarget}}); }
+    catch (const std::runtime_error&) { selfAliasRejected = true; }
+    if (!selfAliasRejected || read(aliasTarget) != "must-survive-invalid-journal" ||
+        fs::exists(aliasJournal)) {
+        std::cerr << "self-aliasing journal entry was not rejected before mutation\n";
+        return 1;
+    }
+
+    const auto duplicateA = root / "duplicate-a.img";
+    const auto duplicateB = root / "duplicate-b.img";
+    const auto duplicateBackup = root / "duplicate.rollback";
+    const auto duplicateCoordinator = root / "duplicate-group.journal";
+    const auto duplicateSidecarA = fs::path(duplicateA.string() + ".nexa-journal");
+    const auto duplicateSidecarB = fs::path(duplicateB.string() + ".nexa-journal");
+    write(duplicateA, "duplicate-target-a");
+    write(duplicateB, "duplicate-target-b");
+
+    bool duplicateBackupRejected = false;
+    try {
+        (void)nexa::snapshot::prepareGroup(duplicateCoordinator, {
+            {duplicateSidecarA, {duplicateA, duplicateBackup}},
+            {duplicateSidecarB, {duplicateB, duplicateBackup}}
+        });
+    } catch (const std::runtime_error&) { duplicateBackupRejected = true; }
+    if (!duplicateBackupRejected || fs::exists(duplicateBackup) ||
+        fs::exists(duplicateCoordinator) ||
+        fs::exists(nexa::snapshot::siblingPathWithSuffix(duplicateCoordinator, ".links")) ||
+        read(duplicateA) != "duplicate-target-a" ||
+        read(duplicateB) != "duplicate-target-b") {
+        std::cerr << "duplicate rollback backup was not rejected before mutation\n";
+        return 1;
+    }
+
+    bool duplicateTargetRejected = false;
+    try {
+        (void)nexa::snapshot::prepareGroup(duplicateCoordinator, {
+            {duplicateSidecarA, {duplicateA, root / "duplicate-a.rollback"}},
+            {duplicateSidecarA, {duplicateA, root / "duplicate-b.rollback"}}
+        });
+    } catch (const std::runtime_error&) { duplicateTargetRejected = true; }
+    if (!duplicateTargetRejected ||
+        fs::exists(root / "duplicate-a.rollback") ||
+        fs::exists(root / "duplicate-b.rollback") ||
+        fs::exists(duplicateCoordinator)) {
+        std::cerr << "duplicate transaction target was not rejected before mutation\n";
+        return 1;
+    }
+
+    // A corrupt journal cannot direct cleanup to delete its own target.
+    {
+        std::ofstream invalid(aliasJournal, std::ios::trunc);
+        invalid << "NEXA_SNAPSHOT_JOURNAL 1\nPREPARED\n1\n"
+                << std::quoted(aliasTarget.string()) << ' '
+                << std::quoted(aliasTarget.string()) << ' '
+                << fs::file_size(aliasTarget) << ' '
+                << nexa::snapshot::checksum(aliasTarget) << '\n';
+    }
+    bool malformedAliasRejected = false;
+    try {
+        nexa::snapshot::JournalPhase phase{};
+        (void)nexa::snapshot::readJournal(aliasJournal, phase);
+    } catch (const std::runtime_error&) { malformedAliasRejected = true; }
+    if (!malformedAliasRejected || read(aliasTarget) != "must-survive-invalid-journal") {
+        std::cerr << "malformed self-aliasing journal was not rejected\n";
+        return 1;
+    }
+    fs::remove(aliasJournal);
+    fs::remove(aliasTarget);
+
+    // Relative input paths remain valid after the app changes its working directory.
+    const auto originalWorkingDirectory = fs::current_path();
+    const auto relativeTarget = root / "relative-target.img";
+    const auto relativeBackup = root / "relative-target.rollback";
+    const auto relativeJournal = root / "relative-target.journal";
+    write(relativeTarget, "relative-original");
+    fs::current_path(root);
+    try {
+        (void)nexa::snapshot::prepare("relative-target.journal",
+            {{"relative-target.img", "relative-target.rollback"}});
+    } catch (...) {
+        fs::current_path(originalWorkingDirectory);
+        throw;
+    }
+    fs::current_path(originalWorkingDirectory);
+    write(relativeTarget, "relative-mutated");
+    nexa::snapshot::syncFile(relativeTarget);
+    nexa::snapshot::recover(relativeJournal);
+    if (read(relativeTarget) != "relative-original" ||
+        fs::exists(relativeBackup) || fs::exists(relativeJournal)) {
+        std::cerr << "relative-path journal did not recover after working-directory change\n";
+        return 1;
+    }
 
     // The Windows durable-flush path must preserve Unicode filesystem paths.
     const auto unicodeFlushPath = root / fs::u8path(u8"journal-\u03bb-flush.txt");
@@ -223,6 +322,48 @@ const int expectedPublicationStatus = 86;
     // Repair the fixture to permit deterministic cleanup.
     write(backupB,"disk-b-corruption-original");
     nexa::snapshot::recover(sidecarA);
+
+    // A truncated or tampered sidecar list must be rejected before rollback
+    // touches any disk, even when the rollback images themselves are intact.
+    write(diskA, "sidecar-a-original");
+    write(diskB, "sidecar-b-original");
+    nexa::snapshot::prepareGroup(coordinator, {
+        {sidecarA, {diskA, backupA}}, {sidecarB, {diskB, backupB}}
+    });
+    write(diskA, "sidecar-a-mutated");
+    write(diskB, "sidecar-b-mutated");
+    nexa::snapshot::syncFile(diskA);
+    nexa::snapshot::syncFile(diskB);
+    const auto coordinatedLinks = nexa::snapshot::siblingPathWithSuffix(coordinator, ".links");
+    {
+        std::ofstream links(coordinatedLinks, std::ios::trunc);
+        links << std::quoted(sidecarA.string()) << '\n'; // Intentionally omit disk B.
+        links.flush();
+        if (!links) throw std::runtime_error("Could not write corrupt sidecar fixture");
+    }
+    bool sidecarSetRejected = false;
+    try { nexa::snapshot::recover(sidecarA); }
+    catch (const std::runtime_error&) { sidecarSetRejected = true; }
+    if (!sidecarSetRejected || read(diskA) != "sidecar-a-mutated" ||
+        read(diskB) != "sidecar-b-mutated" ||
+        !fs::exists(backupA) || !fs::exists(backupB)) {
+        std::cerr << "incomplete sidecar list was not rejected before disk mutation\n";
+        return 1;
+    }
+    {
+        std::ofstream links(coordinatedLinks, std::ios::trunc);
+        links << std::quoted(sidecarA.string()) << '\n'
+              << std::quoted(sidecarB.string()) << '\n';
+        links.flush();
+        if (!links) throw std::runtime_error("Could not restore sidecar fixture");
+    }
+    nexa::snapshot::recover(sidecarB);
+    if (read(diskA) != "sidecar-a-original" ||
+        read(diskB) != "sidecar-b-original" ||
+        fs::exists(coordinator) || fs::exists(backupA) || fs::exists(backupB)) {
+        std::cerr << "validated sidecar recovery did not restore every disk\n";
+        return 1;
+    }
 
     // Exercise a real child process crash halfway through coordinated restore.
     write(diskA,"disk-a-process-original");
