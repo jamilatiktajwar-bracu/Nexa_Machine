@@ -1,0 +1,77 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace nexa::hypervisor {
+
+// This API is the boundary between Nexa's existing educational VM and a host
+// hardware-virtualization runtime. It deliberately does not claim to execute
+// guest OSes until a platform backend implements these operations.
+enum class BackendKind : std::uint8_t {
+    None,
+    LinuxKvm,
+    WindowsWihp,
+    MacOSHypervisor,
+    ExternalQemu
+};
+
+enum class RuntimeState : std::uint8_t {
+    Stopped,
+    Starting,
+    Running,
+    Paused,
+    Stopping,
+    Failed
+};
+
+struct VmConfig {
+    std::string name;
+    std::uint32_t vcpuCount{1};
+    std::uint64_t memoryBytes{512ULL * 1024ULL * 1024ULL};
+    std::string bootImagePath;
+    std::string diskImagePath;
+    std::uint64_t diskBytes{0};
+};
+
+struct BackendCapabilities {
+    BackendKind kind{BackendKind::None};
+    std::string displayName;
+    bool hardwareAcceleration{false};
+    bool bootFromIso{false};
+    bool snapshots{false};
+    bool networking{false};
+    std::string detail;
+};
+
+struct OperationResult {
+    bool success{false};
+    std::string message;
+
+    static OperationResult ok(std::string message = {}) {
+        return {true, std::move(message)};
+    }
+    static OperationResult failure(std::string message) {
+        return {false, std::move(message)};
+    }
+};
+
+// Platform implementations must own and release all host virtualization
+// resources. Calls may fail when privileges, device access, or CPU features
+// are unavailable; callers must never silently fall back to simulation.
+class Backend {
+public:
+    virtual ~Backend() = default;
+
+    [[nodiscard]] virtual BackendCapabilities capabilities() const = 0;
+    [[nodiscard]] virtual RuntimeState state() const noexcept = 0;
+
+    virtual OperationResult start(const VmConfig& config) = 0;
+    virtual OperationResult pause() = 0;
+    virtual OperationResult resume() = 0;
+    virtual OperationResult requestShutdown() = 0;
+    virtual OperationResult stop() = 0;
+};
+
+} // namespace nexa::hypervisor
