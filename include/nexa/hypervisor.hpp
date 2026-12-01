@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include <utility>
+#include <utility>\n#include <memory>
 
 namespace nexa::hypervisor {
 
@@ -61,7 +61,7 @@ struct OperationResult {
 // Platform implementations must own and release all host virtualization
 // resources. Calls may fail when privileges, device access, or CPU features
 // are unavailable; callers must never silently fall back to simulation.
-class Backend {
+// Linux implementation is available only on Linux builds; it requires QEMU\n// qemu-system-x86_64 and access to /dev/kvm.\nstd::unique_ptr<Backend> createLinuxKvmBackend();\n\nclass Backend {
 public:
     virtual ~Backend() = default;
 
