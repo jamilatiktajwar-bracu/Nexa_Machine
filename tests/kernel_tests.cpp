@@ -667,6 +667,7 @@ int main() {
         CHECK(process.residentPages==1);
         CHECK(process.swappedPages==0);
         CHECK(process.residentBytes==nexa::VirtualMemoryManager::PageSize);
+        CHECK(process.pageFaults==0);
     }
     pagingKernel.run();
     CHECK(pagingKernel.memoryManager().read(pagingPid,200,nexa::MemoryAccess::Kernel)==90);
@@ -677,8 +678,11 @@ int main() {
         CHECK(process.residentPages==2);
         CHECK(process.swappedPages==0);
         CHECK(process.residentBytes==2*nexa::VirtualMemoryManager::PageSize);
+        CHECK(process.pageFaults==1);
     }
     CHECK(pagingKernel.memoryManager().pageFaults()>=1);
+    nexa::NexaShell pagingShell(pagingKernel);
+    CHECK(pagingShell.execute("ps").find("page_faults=1")!=std::string::npos);
     CHECK(pagingKernel.takeConsoleOutput()=="Z");
     const auto executeFaultPid=pagingKernel.spawn("execute-protection",nexa::Executable{0,{
         {nexa::Opcode::Halt,0}}});

@@ -621,6 +621,7 @@ std::vector<ProcessInfo> NexaKernel::processes() const {
         info.residentPages=memory_.residentPages(id)+memory_.residentPages(codeSpace);
         info.swappedPages=memory_.swappedPages(id)+memory_.swappedPages(codeSpace);
         info.residentBytes=info.residentPages*VirtualMemoryManager::PageSize;
+        info.pageFaults=memory_.pageFaults(id)+memory_.pageFaults(codeSpace);
         info.memoryPageLimit=p.info.memoryPageLimit;
         info.readyWaitTicks=p.readyWaitTicks;
         info.effectivePriority=effectivePriority(id);

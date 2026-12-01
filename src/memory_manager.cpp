@@ -34,7 +34,7 @@ void VirtualMemoryManager::destroyAddressSpace(std::uint32_t pid) {
     auto it=spaces_.find(pid); if(it==spaces_.end()) throw std::out_of_range("Unknown address space");
     invalidateTlb(pid);
     for(const auto& [page,m]:it->second){(void)page;if(m.resident) releaseFrame(m.frame); else if(swappedPages_) --swappedPages_;}
-    spaces_.erase(it); pageLimits_.erase(pid);
+    spaces_.erase(it); pageLimits_.erase(pid); pageFaultsByAddressSpace_.erase(pid);
 }
 std::uint16_t VirtualMemoryManager::allocateFrame() {
     for(std::size_t i=0;i<usedFrames_.size();++i) if(!usedFrames_[i]) {
@@ -214,11 +214,13 @@ std::size_t VirtualMemoryManager::translate(std::uint32_t pid,std::uint16_t addr
     catch(const std::runtime_error&) {
         if(!pageFaultHandler_) throw;
         ++pageFaults_;
+        ++pageFaultsByAddressSpace_[pid];
         pageFaultHandler_(pid,page);
         livePtr=&self.mapping(pid,page);
     }
     if(!livePtr->resident) {
         ++pageFaults_;
+        ++pageFaultsByAddressSpace_[pid];
         self.pageIn(pid,page);
     }
     hit=tlb_.find(key);

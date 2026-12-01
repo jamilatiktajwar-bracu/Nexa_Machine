@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased] — Cross-platform recovery and CI hardening
+## [Unreleased] — Cross-platform recovery, memory observability and CI hardening
+- Added per-address-space page-fault counters and exposed combined data/executable fault totals in `ProcessInfo` and the `ps` command.
+- Added regression checks for demand-page and swap-in accounting, including the initial zero-fault process snapshot.
+
 - Corrected C API snapshot recovery diagnostics so successful bundle restores report `RESTORED`, while handled validation/apply failures report `RESTORE_FAILED` with the failure reason and recommended action.
 - Added regression assertions for recovery phase, affected snapshot path, failure reason, and actionable guidance at both injected restore rollback boundaries.
 - Made Windows durable journal flush use the wide-character `_wopen` API and added a Unicode-path regression check.
