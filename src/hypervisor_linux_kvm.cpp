@@ -36,11 +36,13 @@ std::string findQemu() {
 }
 bool validConfig(const VmConfig& c, std::string& reason) {
     if (c.name.empty()) { reason="VM name must not be empty"; return false; }
+    if (!std::all_of(c.name.begin(), c.name.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.'; })) { reason="VM name may contain only letters, digits, dot, underscore, and hyphen"; return false; }
     if (c.vcpuCount == 0 || c.vcpuCount > 256) { reason="vCPU count must be between 1 and 256"; return false; }
     constexpr std::uint64_t minRam=128ULL*1024*1024, maxRam=1024ULL*1024*1024*1024;
     if (c.memoryBytes < minRam || c.memoryBytes > maxRam) { reason="RAM must be between 128 MiB and 1 TiB"; return false; }
     if (c.bootImagePath.empty() && c.diskImagePath.empty()) { reason="Specify a boot ISO or virtual disk image"; return false; }
     if (!c.bootImagePath.empty() && (!std::filesystem::is_regular_file(c.bootImagePath) || !std::filesystem::exists(c.bootImagePath))) { reason="Boot image does not exist or is not a regular file"; return false; }
+    if (!c.diskImagePath.empty() && c.diskImagePath.find(',') != std::string::npos) { reason="Disk image path cannot contain commas with the current QEMU drive syntax"; return false; }
     if (!c.diskImagePath.empty() && (!std::filesystem::is_regular_file(c.diskImagePath) || !std::filesystem::exists(c.diskImagePath))) { reason="Disk image does not exist or is not a regular file"; return false; }
     return true;
 }
@@ -76,7 +78,7 @@ public:
         if (::access("/dev/kvm", R_OK|W_OK)!=0) return OperationResult::failure("KVM unavailable or permission denied (/dev/kvm); refusing software-emulation fallback");
         std::vector<std::string> args{qemu,"-enable-kvm","-machine","q35,accel=kvm","-cpu","host",
             "-smp",std::to_string(c.vcpuCount),"-m",std::to_string(c.memoryBytes/(1024*1024))+"M",
-            "-name",c.name,"-display","gtk"};
+            "-name",c.name,"-display","none","-monitor","none"};
         if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
         if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=raw,if=virtio"}); }
         args.insert(args.end(),{"-nic","user,model=virtio-net-pci"});
