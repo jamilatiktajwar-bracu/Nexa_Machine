@@ -40,7 +40,7 @@ bool validConfig(const VmConfig& c, std::string& reason) {
     if (!std::all_of(c.name.begin(), c.name.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.'; })) { reason="VM name may contain only letters, digits, dot, underscore, and hyphen"; return false; }
     if (c.vcpuCount == 0 || c.vcpuCount > 256) { reason="vCPU count must be between 1 and 256"; return false; }
     constexpr std::uint64_t minRam=128ULL*1024*1024, maxRam=1024ULL*1024*1024*1024;
-    if (c.memoryBytes < minRam || c.memoryBytes > maxRam) { reason="RAM must be between 128 MiB and 1 TiB"; return false; }
+    if (c.memoryBytes < minRam || c.memoryBytes > maxRam) { reason="RAM must be between 128 MiB and 1 TiB"; return false; }\n    if (c.memoryBytes % (1024ULL * 1024ULL) != 0) { reason="RAM size must be a whole number of MiB"; return false; }
     if (c.bootImagePath.empty() && c.diskImagePath.empty()) { reason="Specify a boot ISO or virtual disk image"; return false; }
     if (!c.bootImagePath.empty() && (!std::filesystem::is_regular_file(c.bootImagePath) || !std::filesystem::exists(c.bootImagePath))) { reason="Boot image does not exist or is not a regular file"; return false; }
     if (!c.diskImagePath.empty() && c.diskImagePath.find(',') != std::string::npos) { reason="Disk image path cannot contain commas with the current QEMU drive syntax"; return false; }
@@ -108,7 +108,7 @@ public:
     }
     OperationResult pause() override { if(state()!=RuntimeState::Running||pid_<=0)return OperationResult::failure("VM is not running"); if(::kill(pid_,SIGSTOP)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Paused;return OperationResult::ok("VM paused"); }
     OperationResult resume() override { if(state()!=RuntimeState::Paused||pid_<=0)return OperationResult::failure("VM is not paused");if(::kill(pid_,SIGCONT)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Running;return OperationResult::ok("VM resumed");}
-    OperationResult requestShutdown() override { if(pid_<=0||state()==RuntimeState::Stopped)return OperationResult::failure("VM is not running");if(::kill(pid_,SIGTERM)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Stopping;return OperationResult::ok("Termination requested; QEMU may not translate this to guest ACPI shutdown");}
+    OperationResult requestShutdown() override { if(pid_<=0||state()==RuntimeState::Stopped)return OperationResult::failure("VM is not running");if(state()==RuntimeState::Paused)(void)::kill(pid_,SIGCONT);if(::kill(pid_,SIGTERM)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Stopping;return OperationResult::ok("QEMU termination requested; this is not guest ACPI shutdown");}
     OperationResult stop() override {
         if(pid_<=0){state_=RuntimeState::Stopped;return OperationResult::ok("VM already stopped");}
         (void)::kill(pid_,SIGTERM);
