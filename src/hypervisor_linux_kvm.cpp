@@ -67,6 +67,9 @@ public:
         if (result == pid_) {
             pid_=-1;
             state_ = (WIFEXITED(status) && WEXITSTATUS(status)==0) ? RuntimeState::Stopped : RuntimeState::Failed;
+        } else if (result < 0 && errno == ECHILD) {
+            pid_=-1;
+            state_=RuntimeState::Failed;
         }
         return state_;
     }
@@ -111,6 +114,7 @@ public:
     OperationResult requestShutdown() override { if(pid_<=0||state()==RuntimeState::Stopped)return OperationResult::failure("VM is not running");if(state()==RuntimeState::Paused)(void)::kill(pid_,SIGCONT);if(::kill(pid_,SIGTERM)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Stopping;return OperationResult::ok("QEMU termination requested; this is not guest ACPI shutdown");}
     OperationResult stop() override {
         if(pid_<=0){state_=RuntimeState::Stopped;return OperationResult::ok("VM already stopped");}
+        if (state_ == RuntimeState::Paused) (void)::kill(pid_,SIGCONT);
         (void)::kill(pid_,SIGTERM);
         for(int i=0;i<30;++i){int status=0;const auto r=::waitpid(pid_,&status,WNOHANG);if(r==pid_){pid_=-1;state_=RuntimeState::Stopped;return OperationResult::ok("QEMU stopped");}std::this_thread::sleep_for(std::chrono::milliseconds(100));}
         (void)::kill(pid_,SIGKILL);int status=0;(void)::waitpid(pid_,&status,0);pid_=-1;state_=RuntimeState::Stopped;return OperationResult::ok("QEMU force-stopped after timeout");
