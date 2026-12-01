@@ -11,6 +11,9 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from validate_sbom import validate_spdx
+
 
 class IntegrityError(RuntimeError):
     pass
@@ -162,6 +165,17 @@ def verify_tree(root: Path, commit: str) -> list[str]:
 
     verify_ios(root / "ios-simulator")
     completed.append("iOS simulator app and XCTest evidence")
+
+    sbom_directory = root / "source-sbom"
+    verify_manifest(sbom_directory, {"NexaMachine.spdx.json"})
+    try:
+        sbom_summary = validate_spdx(sbom_directory / "NexaMachine.spdx.json")
+    except ValueError as exc:
+        raise IntegrityError(f"Invalid source SPDX SBOM: {exc}") from exc
+    completed.append(
+        f"Source SPDX SBOM ({sbom_summary['packages']} packages, "
+        f"{sbom_summary['files']} files)"
+    )
     return completed
 
 

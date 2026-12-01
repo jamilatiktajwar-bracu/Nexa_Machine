@@ -39,8 +39,8 @@ This checklist separates source-level features, automated CI evidence, and relea
 ### 5. Release artifacts
 - [ ] Clean build from a fresh checkout.
 - [ ] Package listing and install/launch verification on the target OS.
-- [ ] Desktop packages, the macOS `.app` ZIP, Android debug APK, and iOS simulator ZIP have SHA-256 generation and verification before upload; the `artifact-integrity` CI job downloads all five platform artifacts again, verifies every listed digest and exact archive coverage, checks desktop build commit/platform metadata, inspects ZIP/TAR contents, and requires the iOS XCTest `.xcresult` evidence.
-- [ ] SBOM/dependency inventory and license notices included.
+- [ ] Desktop packages, the macOS `.app` ZIP, Android debug APK, iOS simulator ZIP, and source SPDX SBOM have SHA-256 generation and verification before upload; the `artifact-integrity` CI job downloads all six evidence artifacts again, verifies every listed digest and exact archive coverage, checks desktop build commit/platform metadata, validates SPDX structure, inspects ZIP/TAR contents, and requires the iOS XCTest `.xcresult` evidence.
+- [ ] Source-level SPDX 2.x SBOM is generated from the checkout, SHA-256 checksummed, uploaded as a workflow artifact, downloaded again by the independent integrity job, and schema/identifier validated; confirm a green CI run before marking this passed.\n- [ ] Runtime/binary dependency inventories for each platform package and license notices are included with published release assets.
 - [ ] Release notes enumerate known limitations and supported host/architecture combinations.
 - [ ] Signing, notarization, and store submission are separately verified where applicable.
 

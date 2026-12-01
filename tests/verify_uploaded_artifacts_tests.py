@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import json
 import tempfile
 import unittest
 import zipfile
@@ -61,6 +62,7 @@ class UploadedArtifactVerifierTests(unittest.TestCase):
             ["NexaMachine-macOS.tar.gz", "NexaMachine.app.zip"],
         )
         self._make_mobile()
+        self._make_sbom()
 
     def tearDown(self) -> None:
         self.temp.cleanup()
@@ -109,9 +111,30 @@ class UploadedArtifactVerifierTests(unittest.TestCase):
         (ios / "NexaMachineUITests.xcresult").mkdir()
         write_manifest(ios, ["nexa-ios-simulator.zip"])
 
+    def _make_sbom(self) -> None:
+        directory = self.root / "source-sbom"
+        directory.mkdir()
+        document = {
+            "spdxVersion": "SPDX-2.3",
+            "dataLicense": "CC0-1.0",
+            "SPDXID": "SPDXRef-DOCUMENT",
+            "name": "Nexa Machine",
+            "documentNamespace": "https://spdx.org/spdxdocs/nexa-test",
+            "creationInfo": {"creators": ["Tool: syft-test"], "created": "2026-11-30T00:00:00Z"},
+            "packages": [{"name": "Qt", "SPDXID": "SPDXRef-Package-Qt"}],
+            "files": [{"fileName": "src/main.cpp", "SPDXID": "SPDXRef-File-main"}],
+            "relationships": [{
+                "spdxElementId": "SPDXRef-DOCUMENT",
+                "relationshipType": "DESCRIBES",
+                "relatedSpdxElement": "SPDXRef-Package-Qt",
+            }],
+        }
+        (directory / "NexaMachine.spdx.json").write_text(json.dumps(document), encoding="utf-8")
+        write_manifest(directory, ["NexaMachine.spdx.json"])
+
     def test_all_uploaded_artifact_types_pass(self) -> None:
         completed = VERIFIER.verify_tree(self.root, COMMIT)
-        self.assertEqual(len(completed), 5)
+        self.assertEqual(len(completed), 6)
 
     def test_corrupted_downloaded_apk_is_rejected(self) -> None:
         apk = self.root / "android-debug" / "app-debug.apk"
@@ -133,6 +156,19 @@ class UploadedArtifactVerifierTests(unittest.TestCase):
         (self.root / "ios-simulator" / "NexaMachineUITests.xcresult").rmdir()
         with self.assertRaisesRegex(VERIFIER.IntegrityError, "xcresult"):
             VERIFIER.verify_ios(self.root / "ios-simulator")
+
+    def test_corrupted_sbom_download_is_rejected(self) -> None:
+        sbom = self.root / "source-sbom" / "NexaMachine.spdx.json"
+        sbom.write_text("{}")
+        with self.assertRaisesRegex(VERIFIER.IntegrityError, "SHA-256 mismatch"):
+            VERIFIER.verify_tree(self.root, COMMIT)
+
+    def test_invalid_spdx_document_is_rejected(self) -> None:
+        sbom = self.root / "source-sbom" / "NexaMachine.spdx.json"
+        sbom.write_text(json.dumps({"spdxVersion": "SPDX-3.0"}))
+        write_manifest(sbom.parent, ["NexaMachine.spdx.json"])
+        with self.assertRaisesRegex(VERIFIER.IntegrityError, "Invalid source SPDX SBOM"):
+            VERIFIER.verify_tree(self.root, COMMIT)
 
 
 if __name__ == "__main__":
