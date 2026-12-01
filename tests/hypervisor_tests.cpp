@@ -5,13 +5,14 @@
 int main() {
     using namespace nexa::hypervisor;
     auto backend=createLinuxKvmBackend();
+#if !defined(__linux__)
+    assert(!backend);
+    std::cout<<"Linux KVM backend unavailable on this platform; factory stub verified\n";
+    return 0;
+#else
     assert(backend);
     const auto caps=backend->capabilities();
-#if defined(__linux__)
     assert(caps.kind==BackendKind::LinuxKvm);
-#else
-    assert(caps.kind==BackendKind::None || caps.kind==BackendKind::LinuxKvm);
-#endif
     assert(backend->state()==RuntimeState::Stopped);
     VmConfig bad;
     auto result=backend->start(bad);
@@ -34,4 +35,5 @@ int main() {
     assert(result.message.find("Boot image")!=std::string::npos);
     assert(backend->state()==RuntimeState::Stopped);
     std::cout<<"Hypervisor backend validation tests passed\n";
+#endif
 }
