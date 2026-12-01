@@ -72,6 +72,8 @@ std::string escapeJson(const std::string& value) {
  }
  return out;
 }
+} // namespace
+
 MachineConfig MachineConfig::load(const std::string& path) {
  std::ifstream in(path);if(!in)throw std::runtime_error("Cannot open config: "+path);
  std::string text((std::istreambuf_iterator<char>(in)),{});MachineConfig c;
