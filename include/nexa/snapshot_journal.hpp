@@ -27,6 +27,16 @@ struct JournalEntry {
 };
 enum class JournalPhase { Prepared, Committed };
 
+// Construct temporary files as siblings of the destination. Building the name
+// separately from the parent path avoids accidentally treating a filename as
+// a directory on Windows.
+inline std::filesystem::path siblingPathWithSuffix(
+    const std::filesystem::path& destination, const std::string& suffix) {
+    auto filename = destination.filename();
+    filename += suffix;
+    return destination.parent_path() / filename;
+}
+
 inline std::uint64_t checksum(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) throw std::runtime_error("Cannot read snapshot journal file: " + path.string());
@@ -44,15 +54,28 @@ inline std::uint64_t checksum(const std::filesystem::path& path) {
 }
 inline void syncFile(const std::filesystem::path& path) {
 #ifdef _WIN32
-    const int fd = _wopen(path.c_str(), _O_RDWR | _O_BINARY);
-    if (fd < 0) throw std::runtime_error("Cannot open file for durable flush: " + path.string());
-    const int result = _commit(fd); _close(fd);
+    // Use a native wide-path handle with explicit sharing semantics.
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        throw std::runtime_error("Cannot open file for durable flush: " +
+            path.string() + " (CreateFileW error " + std::to_string(error) + ")");
+    }
+    const BOOL flushed = FlushFileBuffers(file);
+    const DWORD flushError = flushed ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+    if (!flushed)
+        throw std::runtime_error("Durable file flush failed: " +
+            path.string() + " (FlushFileBuffers error " +
+            std::to_string(flushError) + ")");
 #else
     const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) throw std::runtime_error("Cannot open file for durable flush: " + path.string());
     const int result = ::fsync(fd); ::close(fd);
-#endif
     if (result != 0) throw std::runtime_error("Durable file flush failed: " + path.string());
+#endif
 }
 inline void syncDirectory(const std::filesystem::path& directory) {
 #ifndef _WIN32
@@ -111,8 +134,7 @@ inline void publishFileAtomically(const std::filesystem::path& temp,
 }
 inline void writeJournal(const std::filesystem::path& journal, JournalPhase phase,
                          const std::vector<JournalEntry>& entries) {
-    auto temp = journal;
-    temp += ".tmp";
+    const auto temp = siblingPathWithSuffix(journal, ".tmp");
     {
         std::ofstream out(temp, std::ios::trunc);
         if (!out) throw std::runtime_error("Cannot create snapshot transaction journal");
@@ -176,8 +198,7 @@ inline void recoverCoordinator(const std::filesystem::path& journal) {
         // cleanup rather than requiring backups already removed by this pass.
         writeJournal(journal, JournalPhase::Committed, entries);
     }
-    auto linksFile = journal;
-    linksFile += ".links";
+    const auto linksFile = siblingPathWithSuffix(journal, ".links");
     if (std::filesystem::exists(linksFile)) {
         std::ifstream links(linksFile);
         std::string sidecar;
@@ -198,8 +219,7 @@ inline void recoverCoordinator(const std::filesystem::path& journal) {
 }
 inline void writeJournalLink(const std::filesystem::path& sidecar,
                              const std::filesystem::path& coordinator) {
-    auto temp = sidecar;
-    temp += ".tmp";
+    const auto temp = siblingPathWithSuffix(sidecar, ".tmp");
     {
         std::ofstream out(temp, std::ios::trunc);
         if (!out) throw std::runtime_error("Cannot create snapshot journal link");
@@ -252,8 +272,7 @@ inline std::vector<JournalEntry> prepareGroup(
         entries.push_back({target, backup, std::filesystem::file_size(backup), checksum(backup)});
         sidecars.push_back(sidecar);
     }
-    auto linksFile = coordinator;
-    linksFile += ".links";
+    const auto linksFile = siblingPathWithSuffix(coordinator, ".links");
     {
         std::ofstream links(linksFile, std::ios::trunc);
         if (!links) throw std::runtime_error("Cannot create coordinated journal link list");
@@ -276,7 +295,7 @@ inline void commitGroup(const std::filesystem::path& coordinator) {
         std::filesystem::remove(e.backup);
         syncDirectory(e.backup.parent_path());
     }
-    const auto linksFile = std::filesystem::path(coordinator.string() + ".links");
+    const auto linksFile = siblingPathWithSuffix(coordinator, ".links");
     if (std::filesystem::exists(linksFile)) {
         std::ifstream links(linksFile);
         std::string sidecar;

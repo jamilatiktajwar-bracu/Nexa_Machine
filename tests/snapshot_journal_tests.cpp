@@ -35,8 +35,7 @@ int runJournalTests(int argc, char** argv) {
     // still roll back the complete multi-disk transaction in a fresh process.
     if (argc == 3 && std::string(argv[1]) == "--publication-crash-child") {
         const fs::path journal=argv[2];
-        auto temp=journal;
-        temp += ".tmp";
+        const auto temp=nexa::snapshot::siblingPathWithSuffix(journal, ".tmp");
         write(temp,"NEXA_SNAPSHOT_JOURNAL 1\\nPREPARED\\n999\\ntruncated");
         nexa::snapshot::syncFile(temp);
         std::_Exit(86); // Dies before atomic rename publishes the journal.
@@ -194,8 +193,7 @@ int runJournalTests(int argc, char** argv) {
     // dies while writing the temp file must leave the old target untouched.
     const auto publicationTarget=root/"publication-target.img";
     const auto publicationJournal=root/"publication.journal";
-    auto publicationTemp=publicationJournal;
-    publicationTemp += ".tmp";
+    const auto publicationTemp=nexa::snapshot::siblingPathWithSuffix(publicationJournal, ".tmp");
     write(publicationTarget,"publication-original");
     const int publicationStatus = nexa_test::runChildProcess(
         argv[0], {"--publication-crash-child", publicationJournal.string()});

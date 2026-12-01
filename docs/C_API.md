@@ -25,6 +25,7 @@ Link the same static core into a native C++ JNI layer. Kotlin/Compose calls a na
 - Use bounded `nexa_session_run` budgets or repeated `nexa_session_step` calls.
 - Guest RAM access is checked by the VM and errors are returned.
 - The single-VM `nexa_snapshot_save` / `nexa_snapshot_load` APIs store execution state only; use `nexa_snapshot_save_bundle` / `nexa_snapshot_restore_bundle` to include attached disk images. Workspace profiles are not included.
+- Bundle saves write immutable payloads under `generations/<generation-id>/`, flush and verify them, then atomically publish `manifest.txt` as the commit point. A crash before manifest publication leaves the previous generation active; the newest previous generation is retained as an additional recovery point. Manifest version 1 remains readable; new saves use version 2. Version-2 manifest parsing rejects traversal paths that escape the generation directory and duplicate device IDs before applying VM or disk payloads.
 - SwiftUI/iOS and Jetpack Compose/Android frontends are implemented prototypes. CI builds simulator/emulator artifacts, but signing, store delivery, and physical-device validation are separate release gates.
 
 
@@ -48,3 +49,10 @@ Use `nexa_snapshot_save_bundle` to flush all currently attached disks, save VM e
 ## Recovery diagnostics
 
 Call `nexa_snapshot_recovery_report_get` after session startup recovery or bundle restore. The report contains whether recovery was attempted, whether it succeeded, a phase, affected path, reason, and recommended action. Treat `RESTORE_FAILED` as a failed restore even when local rollback appears to have completed; inspect the reported error and verify the live VM/disk state before continuing. A `RESTORED` result means the bundle was validated and applied by the C ABI path, not that physical storage durability or authenticity has been proven.
+
+
+## VM state compatibility and lifecycle safety
+
+The VM state writer emits `NEXAST05`. It preserves CPU/RAM/program/stack/framebuffer state, console output, queued keyboard input, graphics cursor/color, breakpoints, watchpoint configuration/hit state, interrupt vectors and in-flight interrupt stack state, privilege mode, and instruction-retry metadata. Snapshot saves are rejected while a host syscall callback is active or an instruction retry is pending, because host callback continuations are not serializable. The reader continues to accept `NEXAST04` and `NEXAST03`: v4 retains console output but defaults v5-only peripheral/debug fields; v3 also defaults console output to empty.
+
+Bundle restore and startup recovery are not allowed while the target session is in the `Running` state. Pause the session first. The C ABI checks this before replaying journals, replacing disk images, or loading the VM state so a rejected operation leaves the live session unchanged.

@@ -26,48 +26,274 @@ void VM::clearBreakpoints(){breakpoints_.clear();}
 bool VM::hasBreakpoint(std::size_t a)const{return breakpoints_.contains(a);}
 void VM::setInterruptVector(std::uint8_t v,std::uint16_t a){if(a>=program_.size())throw std::out_of_range("Interrupt handler outside program");interruptVectors_[v]=a;}
 void VM::triggerInterrupt(std::uint8_t v){auto it=interruptVectors_.find(v);if(it==interruptVectors_.end())throw std::runtime_error("Unhandled interrupt vector");if(stack_.size()>=StackLimit)throw std::runtime_error("Stack overflow");stack_.push_back(static_cast<std::uint16_t>(pc_));pc_=it->second;halted_=false;}
-void VM::saveState(const std::string&path)const{
- std::ofstream out(path,std::ios::binary);if(!out)throw std::runtime_error("Cannot write state file: "+path);
- const char magic[8]={'N','E','X','A','S','T','0','4'};out.write(magic,8);
- auto put=[&](auto v){out.write(reinterpret_cast<const char*>(&v),sizeof(v));};
- std::uint32_t ram=static_cast<std::uint32_t>(ram_.size()),prog=static_cast<std::uint32_t>(program_.size()),stk=static_cast<std::uint32_t>(stack_.size());
- std::uint64_t savedPc=pc_,savedCount=instructionCount_;std::uint8_t savedHalted=halted_?1:0,savedZero=zeroFlag_?1:0;
- put(ram);put(prog);put(stk);put(a_);put(b_);put(savedPc);put(savedCount);put(savedHalted);put(savedZero);
- out.write(reinterpret_cast<const char*>(ram_.data()),static_cast<std::streamsize>(ram_.size()));out.write(reinterpret_cast<const char*>(framebuffer_.data()),static_cast<std::streamsize>(framebuffer_.size()));
- for(auto i:program_){put(i.opcode);put(i.operand);}
- for(auto s:stack_)put(s);
- const auto outputSize=static_cast<std::uint64_t>(deviceOutput_.size());
- if(outputSize>static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
-  throw std::runtime_error("Console output is too large to snapshot");
- put(outputSize);
- if(outputSize)out.write(deviceOutput_.data(),static_cast<std::streamsize>(outputSize));
- if(!out)throw std::runtime_error("Failed writing state");
+void VM::saveState(const std::string& path) const {
+    // Host syscall callbacks are synchronous and their continuation cannot be
+    // reconstructed from a VM image. Only persist at a quiescent instruction
+    // boundary, never in the middle of a privileged callback or retry.
+    if (privilegeMode_ != PrivilegeMode::User || retryInstruction_)
+        throw std::logic_error("Cannot snapshot while a syscall callback or instruction retry is active");
+
+    constexpr std::uint64_t MaxKeyboardSnapshotBytes = 1024 * 1024;
+    constexpr std::uint64_t MaxConsoleSnapshotBytes = 16 * 1024 * 1024;
+    if (deviceOutput_.size() > MaxConsoleSnapshotBytes)
+        throw std::runtime_error("Console output is too large to snapshot");
+    constexpr std::uint32_t MaxSnapshotBreakpoints = 65536;
+
+    std::ofstream out(path, std::ios::binary);
+    if (!out) throw std::runtime_error("Cannot write state file: " + path);
+
+    const char magic[8] = {'N','E','X','A','S','T','0','5'};
+    out.write(magic, sizeof(magic));
+    auto put = [&](const auto& value) {
+        out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+
+    const std::uint32_t ram = static_cast<std::uint32_t>(ram_.size());
+    const std::uint32_t prog = static_cast<std::uint32_t>(program_.size());
+    const std::uint32_t stk = static_cast<std::uint32_t>(stack_.size());
+    const std::uint64_t savedPc = pc_;
+    const std::uint64_t savedCount = instructionCount_;
+    const std::uint8_t savedHalted = halted_ ? 1 : 0;
+    const std::uint8_t savedZero = zeroFlag_ ? 1 : 0;
+    put(ram); put(prog); put(stk);
+    put(a_); put(b_);
+    put(savedPc); put(savedCount);
+    put(savedHalted); put(savedZero);
+
+    out.write(reinterpret_cast<const char*>(ram_.data()),
+              static_cast<std::streamsize>(ram_.size()));
+    out.write(reinterpret_cast<const char*>(framebuffer_.data()),
+              static_cast<std::streamsize>(framebuffer_.size()));
+    for (const auto& instruction : program_) {
+        put(instruction.opcode);
+        put(instruction.operand);
+    }
+    for (const auto value : stack_) put(value);
+
+    const auto outputSize = static_cast<std::uint64_t>(deviceOutput_.size());
+    if (outputSize > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
+        throw std::runtime_error("Console output is too large to snapshot");
+    put(outputSize);
+    if (outputSize)
+        out.write(deviceOutput_.data(), static_cast<std::streamsize>(outputSize));
+
+    if (keyboard_.size() > MaxKeyboardSnapshotBytes)
+        throw std::runtime_error("Keyboard queue is too large to snapshot");
+    const auto keyboardSize = static_cast<std::uint64_t>(keyboard_.size());
+    put(keyboardSize);
+    for (const auto value : keyboard_) put(value);
+
+    put(graphicsX_);
+    put(graphicsY_);
+    put(graphicsColor_);
+    const auto mode = static_cast<std::uint8_t>(privilegeMode_);
+    const std::uint8_t watchpointEnabled = watchpointEnabled_ ? 1 : 0;
+    const std::uint8_t watchpointHit = watchpointHit_ ? 1 : 0;
+    const std::uint8_t retryInstruction = retryInstruction_ ? 1 : 0;
+    put(mode);
+    put(watchpointEnabled);
+    put(watchpointHit);
+    put(retryInstruction);
+    put(watchedAddress_);
+
+    const auto currentInstruction = static_cast<std::uint64_t>(currentInstruction_);
+    put(currentInstruction);
+
+    if (breakpoints_.size() > MaxSnapshotBreakpoints)
+        throw std::runtime_error("Too many breakpoints to snapshot");
+    const auto breakpointCount = static_cast<std::uint32_t>(breakpoints_.size());
+    put(breakpointCount);
+    for (const auto address : breakpoints_) {
+        if (address > 65535)
+            throw std::runtime_error("Breakpoint address exceeds the guest address space");
+        const auto savedAddress = static_cast<std::uint64_t>(address);
+        put(savedAddress);
+    }
+
+    const auto interruptCount = static_cast<std::uint32_t>(interruptVectors_.size());
+    put(interruptCount);
+    for (const auto& [vector, address] : interruptVectors_) {
+        put(vector);
+        put(address);
+    }
+
+    if (!out) throw std::runtime_error("Failed writing state");
 }
-void VM::loadState(const std::string&path){
- std::ifstream in(path,std::ios::binary);if(!in)throw std::runtime_error("Cannot open state file: "+path);
- char magic[8];in.read(magic,8);if(!in)throw std::runtime_error("Invalid Nexa state file");
- const std::string stateVersion(magic,8);
- const bool hasSerializedOutput=stateVersion=="NEXAST04";
- if(!hasSerializedOutput&&stateVersion!="NEXAST03")throw std::runtime_error("Invalid Nexa state file");
- auto get=[&](auto&v){in.read(reinterpret_cast<char*>(&v),sizeof(v));if(!in)throw std::runtime_error("Truncated state file");};
- std::uint32_t ram=0,prog=0,stk=0;std::uint8_t na=0,nb=0,nh=0,nz=0;std::uint64_t npc=0,ncount=0;
- get(ram);get(prog);get(stk);get(na);get(nb);get(npc);get(ncount);get(nh);get(nz);
- if(ram==0||ram>65536||prog>65535||stk>StackLimit||npc>prog||nh>1||nz>1)throw std::runtime_error("Invalid state metadata");
- std::vector<std::uint8_t> nr(ram);in.read(reinterpret_cast<char*>(nr.data()),static_cast<std::streamsize>(nr.size()));if(!in)throw std::runtime_error("Truncated RAM in state");
- std::vector<std::uint8_t> nfb(ScreenWidth*ScreenHeight);in.read(reinterpret_cast<char*>(nfb.data()),static_cast<std::streamsize>(nfb.size()));if(!in)throw std::runtime_error("Truncated framebuffer");std::vector<Instruction> np;np.reserve(prog);
- for(std::uint32_t k=0;k<prog;++k){Instruction ins;get(ins.opcode);get(ins.operand);if(static_cast<unsigned>(ins.opcode)>static_cast<unsigned>(Opcode::Halt))throw std::runtime_error("Invalid opcode in state");np.push_back(ins);}
- std::vector<std::uint16_t> ns;ns.reserve(stk);for(std::uint32_t k=0;k<stk;++k){std::uint16_t val;get(val);ns.push_back(val);}
- std::string newDeviceOutput;
- if(hasSerializedOutput){
-  std::uint64_t outputSize=0;get(outputSize);
-  if(outputSize>static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())||
-     outputSize>static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
-   throw std::runtime_error("Invalid console output size in state");
-  newDeviceOutput.resize(static_cast<std::size_t>(outputSize));
-  if(outputSize){in.read(newDeviceOutput.data(),static_cast<std::streamsize>(outputSize));if(!in)throw std::runtime_error("Truncated console output in state");}
- }
- char extra;if(in.read(&extra,1))throw std::runtime_error("Unexpected trailing state data");
- ram_=std::move(nr);framebuffer_=std::move(nfb);program_=std::move(np);stack_=std::move(ns);deviceOutput_=std::move(newDeviceOutput);a_=na;b_=nb;pc_=static_cast<std::size_t>(npc);instructionCount_=static_cast<std::size_t>(ncount);halted_=nh!=0;zeroFlag_=nz!=0;
+
+void VM::loadState(const std::string& path) {
+    constexpr std::uint64_t MaxKeyboardSnapshotBytes = 1024 * 1024;
+    constexpr std::uint64_t MaxConsoleSnapshotBytes = 16 * 1024 * 1024;
+    constexpr std::uint32_t MaxSnapshotBreakpoints = 65536;
+    constexpr std::uint32_t MaxSnapshotInterruptVectors = 256;
+
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("Cannot open state file: " + path);
+    char magic[8];
+    in.read(magic, sizeof(magic));
+    if (!in) throw std::runtime_error("Invalid Nexa state file");
+
+    const std::string stateVersion(magic, sizeof(magic));
+    const bool hasExtendedState = stateVersion == "NEXAST05";
+    const bool hasSerializedOutput = hasExtendedState || stateVersion == "NEXAST04";
+    if (!hasSerializedOutput && stateVersion != "NEXAST03")
+        throw std::runtime_error("Invalid Nexa state file");
+
+    auto get = [&](auto& value) {
+        in.read(reinterpret_cast<char*>(&value), sizeof(value));
+        if (!in) throw std::runtime_error("Truncated state file");
+    };
+
+    std::uint32_t ram = 0, prog = 0, stk = 0;
+    std::uint8_t newA = 0, newB = 0, newHalted = 0, newZero = 0;
+    std::uint64_t newPc = 0, newInstructionCount = 0;
+    get(ram); get(prog); get(stk);
+    get(newA); get(newB);
+    get(newPc); get(newInstructionCount);
+    get(newHalted); get(newZero);
+    if (ram == 0 || ram > 65536 || prog > 65535 || stk > StackLimit ||
+        newPc > prog || newHalted > 1 || newZero > 1)
+        throw std::runtime_error("Invalid state metadata");
+
+    std::vector<std::uint8_t> newRam(ram);
+    in.read(reinterpret_cast<char*>(newRam.data()),
+            static_cast<std::streamsize>(newRam.size()));
+    if (!in) throw std::runtime_error("Truncated RAM in state");
+
+    std::vector<std::uint8_t> newFramebuffer(ScreenWidth * ScreenHeight);
+    in.read(reinterpret_cast<char*>(newFramebuffer.data()),
+            static_cast<std::streamsize>(newFramebuffer.size()));
+    if (!in) throw std::runtime_error("Truncated framebuffer");
+
+    std::vector<Instruction> newProgram;
+    newProgram.reserve(prog);
+    for (std::uint32_t index = 0; index < prog; ++index) {
+        Instruction instruction;
+        get(instruction.opcode);
+        get(instruction.operand);
+        if (static_cast<unsigned>(instruction.opcode) >
+            static_cast<unsigned>(Opcode::Halt))
+            throw std::runtime_error("Invalid opcode in state");
+        newProgram.push_back(instruction);
+    }
+
+    std::vector<std::uint16_t> newStack;
+    newStack.reserve(stk);
+    for (std::uint32_t index = 0; index < stk; ++index) {
+        std::uint16_t value = 0;
+        get(value);
+        newStack.push_back(value);
+    }
+
+    std::string newDeviceOutput;
+    if (hasSerializedOutput) {
+        std::uint64_t outputSize = 0;
+        get(outputSize);
+        if (outputSize > MaxConsoleSnapshotBytes ||
+            outputSize > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()) ||
+            outputSize > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
+            throw std::runtime_error("Invalid console output size in state");
+        newDeviceOutput.resize(static_cast<std::size_t>(outputSize));
+        if (outputSize) {
+            in.read(newDeviceOutput.data(), static_cast<std::streamsize>(outputSize));
+            if (!in) throw std::runtime_error("Truncated console output in state");
+        }
+    }
+
+    std::deque<std::uint8_t> newKeyboard;
+    std::uint8_t newGraphicsX = 0, newGraphicsY = 0, newGraphicsColor = 1;
+    std::uint8_t newPrivilegeMode = static_cast<std::uint8_t>(PrivilegeMode::User);
+    std::uint8_t newWatchpointEnabled = 0, newWatchpointHit = 0, newRetryInstruction = 0;
+    std::uint16_t newWatchedAddress = 0;
+    std::uint64_t newCurrentInstruction = 0;
+    std::set<std::size_t> newBreakpoints;
+    std::map<std::uint8_t, std::uint16_t> newInterruptVectors;
+
+    if (hasExtendedState) {
+        std::uint64_t keyboardSize = 0;
+        get(keyboardSize);
+        if (keyboardSize > MaxKeyboardSnapshotBytes)
+            throw std::runtime_error("Invalid keyboard queue size in state");
+        for (std::uint64_t index = 0; index < keyboardSize; ++index) {
+            std::uint8_t value = 0;
+            get(value);
+            newKeyboard.push_back(value);
+        }
+
+        get(newGraphicsX);
+        get(newGraphicsY);
+        get(newGraphicsColor);
+        get(newPrivilegeMode);
+        get(newWatchpointEnabled);
+        get(newWatchpointHit);
+        get(newRetryInstruction);
+        get(newWatchedAddress);
+        get(newCurrentInstruction);
+
+        if (newGraphicsColor > 1 ||
+            newPrivilegeMode > static_cast<std::uint8_t>(PrivilegeMode::Kernel) ||
+            newWatchpointEnabled > 1 || newWatchpointHit > 1 ||
+            newRetryInstruction > 1 ||
+            newCurrentInstruction > 65535 ||
+            (prog == 0 ? newCurrentInstruction != 0 : newCurrentInstruction >= prog) ||
+            (newWatchpointEnabled && newWatchedAddress >= ram))
+            throw std::runtime_error("Invalid extended VM state metadata");
+
+        std::uint32_t breakpointCount = 0;
+        get(breakpointCount);
+        if (breakpointCount > MaxSnapshotBreakpoints || breakpointCount > prog)
+            throw std::runtime_error("Invalid breakpoint count in state");
+        for (std::uint32_t index = 0; index < breakpointCount; ++index) {
+            std::uint64_t address = 0;
+            get(address);
+            if (address >= prog || address > 65535 ||
+                !newBreakpoints.insert(static_cast<std::size_t>(address)).second)
+                throw std::runtime_error("Invalid or duplicate breakpoint in state");
+        }
+
+        std::uint32_t interruptCount = 0;
+        get(interruptCount);
+        if (interruptCount > MaxSnapshotInterruptVectors)
+            throw std::runtime_error("Invalid interrupt-vector count in state");
+        for (std::uint32_t index = 0; index < interruptCount; ++index) {
+            std::uint8_t vector = 0;
+            std::uint16_t address = 0;
+            get(vector);
+            get(address);
+            if (address >= prog || !newInterruptVectors.emplace(vector, address).second)
+                throw std::runtime_error("Invalid or duplicate interrupt vector in state");
+        }
+    }
+
+    char extra = 0;
+    if (in.read(&extra, 1))
+        throw std::runtime_error("Unexpected trailing state data");
+    if (!in.eof())
+        throw std::runtime_error("Failed reading state file");
+
+    // Do not mutate the live VM until the entire file has passed validation.
+    ram_ = std::move(newRam);
+    framebuffer_ = std::move(newFramebuffer);
+    program_ = std::move(newProgram);
+    stack_ = std::move(newStack);
+    deviceOutput_ = std::move(newDeviceOutput);
+    keyboard_ = std::move(newKeyboard);
+    graphicsX_ = newGraphicsX;
+    graphicsY_ = newGraphicsY;
+    graphicsColor_ = newGraphicsColor;
+    privilegeMode_ = static_cast<PrivilegeMode>(newPrivilegeMode);
+    watchpointEnabled_ = newWatchpointEnabled != 0;
+    watchpointHit_ = newWatchpointHit != 0;
+    retryInstruction_ = newRetryInstruction != 0;
+    watchedAddress_ = newWatchedAddress;
+    currentInstruction_ = static_cast<std::size_t>(newCurrentInstruction);
+    breakpoints_ = std::move(newBreakpoints);
+    interruptVectors_ = std::move(newInterruptVectors);
+    a_ = newA;
+    b_ = newB;
+    pc_ = static_cast<std::size_t>(newPc);
+    instructionCount_ = static_cast<std::size_t>(newInstructionCount);
+    halted_ = newHalted != 0;
+    zeroFlag_ = newZero != 0;
 }
 void VM::step(){
  if(pc_>=program_.size())throw std::runtime_error("Program counter beyond program; missing HALT?");

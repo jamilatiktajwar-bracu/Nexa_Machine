@@ -54,6 +54,7 @@ public:
  [[nodiscard]] std::uint8_t readMemory(std::uint16_t)const;
  [[nodiscard]] std::size_t ramSize()const noexcept{return ram_.size();}
  [[nodiscard]] std::size_t instructionsExecuted()const noexcept{return instructionCount_;}
+ [[nodiscard]] std::size_t programSize()const noexcept{return program_.size();}
  [[nodiscard]] bool halted()const noexcept{return halted_;}
  [[nodiscard]] std::size_t programCounter()const noexcept{return pc_;}
  [[nodiscard]] std::size_t stackDepth()const noexcept{return stack_.size();}
