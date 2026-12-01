@@ -48,6 +48,19 @@ int main() {
     assert(invalidConfigRejected);
     std::remove(invalidConfigPath);
 
+    const char* invalidSizeConfigPath = "nexa_test_config_invalid_size.json";
+    { std::ofstream invalid(invalidSizeConfigPath); invalid << R"({"disk_bytes":-1})"; }
+    bool negativeSizeRejected = false;
+    try { (void)nexa::MachineConfig::load(invalidSizeConfigPath); }
+    catch (const std::runtime_error&) { negativeSizeRejected = true; }
+    assert(negativeSizeRejected);
+    { std::ofstream invalid(invalidSizeConfigPath); invalid << R"({"disk_bytes":134217729})"; }
+    bool excessiveSizeRejected = false;
+    try { (void)nexa::MachineConfig::load(invalidSizeConfigPath); }
+    catch (const std::runtime_error&) { excessiveSizeRejected = true; }
+    assert(excessiveSizeRejected);
+    std::remove(invalidSizeConfigPath);
+
     const char* unicodeConfigPath = "nexa_test_config_unicode.json";
     { std::ofstream unicode(unicodeConfigPath); unicode << R"({"name":"caf\u00e9","disk_path":"\uD83C\uDF0D","ram_bytes":256,"disk_bytes":1})"; }
     const auto unicodeConfig = nexa::MachineConfig::load(unicodeConfigPath);
