@@ -32,7 +32,16 @@ int main() {
     result=backend->start(bad);
     assert(!result.success);
     assert(result.message.find("RAM")!=std::string::npos);
+    bad.memoryBytes=512ULL*1024*1024+1;
+    result=backend->start(bad);
+    assert(!result.success);
+    assert(result.message.find("whole number of MiB")!=std::string::npos);
     bad.memoryBytes=512ULL*1024*1024;
+    bad.diskImagePath="/tmp/disk,image.raw";
+    result=backend->start(bad);
+    assert(!result.success);
+    assert(result.message.find("commas")!=std::string::npos);
+    bad.diskImagePath.clear();
     bad.bootImagePath="/path/that/does/not/exist.iso";
     result=backend->start(bad);
     assert(!result.success);
