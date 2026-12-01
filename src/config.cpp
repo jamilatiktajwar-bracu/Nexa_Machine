@@ -28,6 +28,15 @@ std::string valueFor(const std::string& text,const std::string& key) {
     case '"': case '\\': case '/': result.push_back(static_cast<char>(c)); break;
     case 'b': result.push_back('\b'); break; case 'f': result.push_back('\f'); break;
     case 'n': result.push_back('\n'); break; case 'r': result.push_back('\r'); break; case 't': result.push_back('\t'); break;
+    case 'u': {
+     auto cp=hex4(i);
+     if(cp>=0xd800&&cp<=0xdbff) {
+      if(text.size()-i<6||text[i+1]!='\\\\'||text[i+2]!='u') throw std::runtime_error("Missing JSON low surrogate");
+      i+=2; const auto low=hex4(i); if(low<0xdc00||low>0xdfff) throw std::runtime_error("Invalid JSON low surrogate");
+      cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);
+     } else if(cp>=0xdc00&&cp<=0xdfff) throw std::runtime_error("Unexpected JSON low surrogate");
+     appendUtf8(cp); break;
+    }
     default: throw std::runtime_error("Invalid config JSON string escape");
    }
    escaped=false; continue;
