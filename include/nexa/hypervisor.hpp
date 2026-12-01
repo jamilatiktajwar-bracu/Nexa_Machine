@@ -13,7 +13,7 @@ namespace nexa::hypervisor {
 enum class BackendKind : std::uint8_t {
     None,
     LinuxKvm,
-    WindowsWihp,
+    WindowsWHP,
     MacOSHypervisor,
     ExternalQemu
 };
