@@ -683,6 +683,15 @@ int main() {
     CHECK(pagingKernel.memoryManager().pageFaults()>=1);
     nexa::NexaShell pagingShell(pagingKernel);
     CHECK(pagingShell.execute("ps").find("page_faults=1")!=std::string::npos);
+    const auto noFaultPeerPid=pagingKernel.spawn("no-fault-peer",nexa::Executable{0,{
+        {nexa::Opcode::Halt,0}}});
+    pagingKernel.run();
+    bool peerFaultIsolation=false;
+    for(const auto& process:pagingKernel.processes()) {
+        if(process.pid==pagingPid) peerFaultIsolation=process.pageFaults==1;
+        if(process.pid==noFaultPeerPid) peerFaultIsolation=peerFaultIsolation&&process.pageFaults==0;
+    }
+    CHECK(peerFaultIsolation);
     CHECK(pagingKernel.takeConsoleOutput()=="Z");
     const auto executeFaultPid=pagingKernel.spawn("execute-protection",nexa::Executable{0,{
         {nexa::Opcode::Halt,0}}});
