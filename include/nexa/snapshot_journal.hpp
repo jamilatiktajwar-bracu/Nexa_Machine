@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <thread>
+#include <chrono>
 #include <vector>
 #ifdef _WIN32
 #include <io.h>
@@ -63,9 +65,54 @@ inline void syncDirectory(const std::filesystem::path& directory) {
     (void)directory; // MoveFileExW(..., MOVEFILE_WRITE_THROUGH) flushes publication.
 #endif
 }
+inline void publishFileAtomically(const std::filesystem::path& temp,
+                                 const std::filesystem::path& destination) {
+#ifdef _WIN32
+    DWORD replaceError = ERROR_SUCCESS;
+    DWORD moveError = ERROR_SUCCESS;
+    // ReplaceFileW normally tries to merge the destination ACL into the
+    // replacement. Hosted runners may grant write permission without WRITE_DAC;
+    // in that case ACL merging itself fails with ERROR_ACCESS_DENIED. The
+    // temporary file is created beside the destination, so it already inherits
+    // the directory ACL. Ignore only the ACL-merge failure, not file I/O errors.
+    constexpr DWORD IgnoreAclMergeErrors = 0x00000004; // REPLACEFILE_IGNORE_ACL_ERRORS
+    // Antivirus/indexing filters can briefly hold files. Retry both native
+    // atomic publication primitives before reporting a durable-save failure.
+    constexpr int MaxAttempts = 120;
+    for (int attempt = 0; attempt < MaxAttempts; ++attempt) {
+        const DWORD attributes = GetFileAttributesW(destination.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES) {
+            if (ReplaceFileW(destination.c_str(), temp.c_str(), nullptr,
+                             IgnoreAclMergeErrors, nullptr, nullptr))
+                return;
+            replaceError = GetLastError();
+        } else {
+            replaceError = ERROR_FILE_NOT_FOUND;
+        }
+        if (MoveFileExW(temp.c_str(), destination.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return;
+        moveError = GetLastError();
+        if (attempt + 1 < MaxAttempts)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    throw std::runtime_error("Cannot atomically publish snapshot file: " +
+        destination.string() + " (ReplaceFileW error " +
+        std::to_string(replaceError) + ", MoveFileExW error " +
+        std::to_string(moveError) + ")");
+#else
+    std::error_code ec;
+    std::filesystem::rename(temp, destination, ec);
+    if (ec)
+        throw std::runtime_error("Cannot atomically publish snapshot file: " +
+                                 destination.string() + ": " + ec.message());
+    syncDirectory(destination.parent_path());
+#endif
+}
 inline void writeJournal(const std::filesystem::path& journal, JournalPhase phase,
                          const std::vector<JournalEntry>& entries) {
-    const auto temp = std::filesystem::path(journal.string() + ".tmp");
+    auto temp = journal;
+    temp += ".tmp";
     {
         std::ofstream out(temp, std::ios::trunc);
         if (!out) throw std::runtime_error("Cannot create snapshot transaction journal");
@@ -79,15 +126,7 @@ inline void writeJournal(const std::filesystem::path& journal, JournalPhase phas
         if (!out) throw std::runtime_error("Failed writing snapshot transaction journal");
     }
     syncFile(temp);
-#ifdef _WIN32
-    if (!MoveFileExW(temp.c_str(), journal.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot atomically publish snapshot transaction journal");
-#else
-    std::error_code ec;
-    std::filesystem::rename(temp, journal, ec);
-    if (ec) throw std::runtime_error("Cannot publish snapshot transaction journal: " + ec.message());
-    syncDirectory(journal.parent_path());
-#endif
+    publishFileAtomically(temp, journal);
 }
 inline std::vector<JournalEntry> readJournal(const std::filesystem::path& journal,
                                              JournalPhase& phase) {
@@ -137,7 +176,8 @@ inline void recoverCoordinator(const std::filesystem::path& journal) {
         // cleanup rather than requiring backups already removed by this pass.
         writeJournal(journal, JournalPhase::Committed, entries);
     }
-    const auto linksFile = std::filesystem::path(journal.string() + ".links");
+    auto linksFile = journal;
+    linksFile += ".links";
     if (std::filesystem::exists(linksFile)) {
         std::ifstream links(linksFile);
         std::string sidecar;
@@ -158,7 +198,8 @@ inline void recoverCoordinator(const std::filesystem::path& journal) {
 }
 inline void writeJournalLink(const std::filesystem::path& sidecar,
                              const std::filesystem::path& coordinator) {
-    const auto temp = std::filesystem::path(sidecar.string() + ".tmp");
+    auto temp = sidecar;
+    temp += ".tmp";
     {
         std::ofstream out(temp, std::ios::trunc);
         if (!out) throw std::runtime_error("Cannot create snapshot journal link");
@@ -167,27 +208,26 @@ inline void writeJournalLink(const std::filesystem::path& sidecar,
         if (!out) throw std::runtime_error("Failed writing snapshot journal link");
     }
     syncFile(temp);
-#ifdef _WIN32
-    if (!MoveFileExW(temp.c_str(), sidecar.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot publish snapshot journal link");
-#else
-    std::error_code ec;
-    std::filesystem::rename(temp, sidecar, ec);
-    if (ec) throw std::runtime_error("Cannot publish snapshot journal link: " + ec.message());
-    syncDirectory(sidecar.parent_path());
-#endif
+    publishFileAtomically(temp, sidecar);
 }
 inline void recover(const std::filesystem::path& journal) {
     if (!std::filesystem::exists(journal)) return;
-    std::ifstream in(journal);
-    std::string magic;
-    in >> magic;
-    if (magic == "NEXA_SNAPSHOT_LINK") {
-        unsigned version = 0;
-        std::string coordinator;
-        in >> version >> std::quoted(coordinator);
-        if (!in || version != 1 || coordinator.empty())
-            throw std::runtime_error("Invalid snapshot journal link");
+    bool isLink = false;
+    std::string coordinator;
+    {
+        std::ifstream in(journal);
+        std::string magic;
+        in >> magic;
+        if (!in) throw std::runtime_error("Cannot read snapshot journal header");
+        isLink = magic == "NEXA_SNAPSHOT_LINK";
+        if (isLink) {
+            unsigned version = 0;
+            in >> version >> std::quoted(coordinator);
+            if (!in || version != 1 || coordinator.empty())
+                throw std::runtime_error("Invalid snapshot journal link");
+        }
+    } // Close the journal/sidecar before recovery can atomically replace or remove it.
+    if (isLink) {
         recoverCoordinator(coordinator);
         return;
     }
@@ -212,7 +252,8 @@ inline std::vector<JournalEntry> prepareGroup(
         entries.push_back({target, backup, std::filesystem::file_size(backup), checksum(backup)});
         sidecars.push_back(sidecar);
     }
-    const auto linksFile = std::filesystem::path(coordinator.string() + ".links");
+    auto linksFile = coordinator;
+    linksFile += ".links";
     {
         std::ofstream links(linksFile, std::ios::trunc);
         if (!links) throw std::runtime_error("Cannot create coordinated journal link list");

@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased] — Cross-platform recovery and CI hardening
+- Remove duplicate mobile/signing job declarations from the CI workflow and standardize iOS PKCS#12 secret names across CI and release workflows.
+- Bundle the Linux Qt GUI with app-local Qt6 Widgets/Gui/Core libraries and the xcb platform plugin; launch through an app-relative wrapper without rewriting distro plugin RPATHs.
+- Verify staged and extracted Linux TGZ packages by launching the bundled GUI under Xvfb, not only checking that the executable is present.
+- Make the Android emulator lifecycle smoke prove a fresh successful `ON_STOP` snapshot commit using its log marker and the supported `NEXA_BUNDLE 1` or `NEXA_BUNDLE 2` manifest; the log marker prevents a stale legacy manifest from passing.
 - Corrected C API snapshot recovery diagnostics so successful bundle restores report `RESTORED`, while handled validation/apply failures report `RESTORE_FAILED` with the failure reason and recommended action.
 - Added regression assertions for recovery phase, affected snapshot path, failure reason, and actionable guidance at both injected restore rollback boundaries.
 - Made Windows durable journal flush use the wide-character `_wopen` API and added a Unicode-path regression check.

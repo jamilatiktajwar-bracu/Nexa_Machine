@@ -171,7 +171,7 @@ jobs:
     outputs:
       signing_ready: ${{ steps.ios-signing-state.outputs.ready }}
     env:
-      NEXA_IOS_SIGNING_READY: ${{ secrets.NEXA_IOS_DISTRIBUTION_CERTIFICATE_BASE64 != '' && secrets.NEXA_IOS_CERTIFICATE_PASSWORD != '' && secrets.NEXA_IOS_PROVISIONING_PROFILE_BASE64 != '' && secrets.NEXA_IOS_TEAM_ID != '' }}
+      NEXA_IOS_SIGNING_READY: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_BASE64 != '' && secrets.NEXA_IOS_DISTRIBUTION_P12_PASSWORD != '' && secrets.NEXA_IOS_PROVISIONING_PROFILE_BASE64 != '' && secrets.NEXA_IOS_TEAM_ID != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Export iOS signing readiness
@@ -186,8 +186,8 @@ jobs:
       - name: Build signed iOS archive
         if: env.NEXA_IOS_SIGNING_READY == 'true'
         env:
-          NEXA_IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.NEXA_IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
-          NEXA_IOS_CERTIFICATE_PASSWORD: ${{ secrets.NEXA_IOS_CERTIFICATE_PASSWORD }}
+          NEXA_IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_BASE64 }}
+          NEXA_IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_PASSWORD }}
           NEXA_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.NEXA_IOS_PROVISIONING_PROFILE_BASE64 }}
           NEXA_IOS_TEAM_ID: ${{ secrets.NEXA_IOS_TEAM_ID }}
         run: |
@@ -195,8 +195,8 @@ jobs:
           security create-keychain -p "$RUNNER_TEMP/keychain-pass" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$RUNNER_TEMP/keychain-pass" "$KEYCHAIN"
-          echo "$NEXA_IOS_DISTRIBUTION_CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$NEXA_IOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          echo "$NEXA_IOS_DISTRIBUTION_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$NEXA_IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$RUNNER_TEMP/keychain-pass" "$KEYCHAIN"
           security list-keychains -d user -s "$KEYCHAIN"
           echo "$NEXA_IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"

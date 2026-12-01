@@ -13,13 +13,13 @@ This checklist separates source-level features, automated CI evidence, and relea
 - [ ] Confirm no desktop-only dependency is pulled into the core target.
 
 ### 2. Desktop matrix
-- [ ] Linux: configure/build with Qt Widgets required; CTest; two GUI launch/termination smoke attempts under a virtual display; staged install; package archive contents.
+- [ ] Linux: configure/build with Qt Widgets required; CTest; two GUI launch/termination smoke attempts under a virtual display; staged and extracted TGZ launches; verify app-local Qt6 Widgets/Gui/Core and xcb platform plugin. Host X11/xcb, graphics, ICU, fontconfig/freetype, and libc dependencies remain prerequisites.
 - [ ] Windows: configure/build with Qt; CTest; deploy Qt runtime; two GUI launch/termination attempts; staged install; ZIP content checks.
 - [ ] macOS: configure/build with Qt; CTest; two GUI launch/termination attempts; staged install; package archive checks.
 - [ ] Verify the staged CLI and GUI are executable/launchable, not merely present in the archive.
 
 ### 3. Mobile build and lifecycle
-- [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, AndroidJUnit launcher and `ON_STOP` snapshot instrumentation, install/launch, force-stop and relaunch recovery. CI now exercises the launcher lifecycle and asserts snapshot-manifest creation plus "Workspace restored" after relaunch; wait for a green run before marking this passed.
+- [ ] Android: JNI native library build, Gradle debug/release build, emulator boot check, AndroidJUnit launcher and `ON_STOP` snapshot instrumentation, install/launch, force-stop and relaunch recovery. The external smoke accepts the branch's supported `NEXA_BUNDLE 1` or `NEXA_BUNDLE 2` format, but requires a fresh successful `Background snapshot committed` lifecycle log before checking manifest creation and final "Workspace restored" after relaunch; wait for a green run before marking this passed.
 - [ ] iOS: simulator app build and launch smoke; XCTest UI lifecycle test backgrounds, terminates and relaunches the app; archive with signing configured separately. CI uploads the .xcresult; wait for a green run before marking this passed.
 - [ ] Record signing identity, provisioning profile, bundle identifier, and artifact SHA-256 for signed deliverables. Never report signed artifacts unless the signing job completed and the signature was inspected.
 

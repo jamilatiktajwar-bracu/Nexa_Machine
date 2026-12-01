@@ -16,6 +16,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -55,46 +62,97 @@ private fun NexaScreen() {
         }
     }
 
-    DisposableEffect(Unit) {
-        val ctx = NexaNative.createContext()
-        context = ctx
-        val snapshotRoot = File(appContext.filesDir, "nexa/snapshot")
-        snapshotRoot.mkdirs()
-        val vmState = File(snapshotRoot, "session.vm")
-        val snapshotDisks = File(snapshotRoot, "disks").apply { mkdirs() }
-        session = if (ctx != 0L) NexaNative.createRecoveringSession(
-            ctx, "Android session", 4096, vmState.absolutePath, snapshotDisks.absolutePath
-        ) else 0L
-        if (session != 0L) {
-            recoveryReport = NexaNative.recoveryReport(ctx)
-            val persistentDisk = File(appContext.filesDir, "nexa/guest-disk.img")
-            if (persistentDisk.isFile) {
-                val attachResult = NexaNative.attachDisk(ctx, session, persistentDisk.absolutePath)
-                if (attachResult != 0) status = "Disk recovery attach failed: " + NexaNative.lastError(ctx)
+    LaunchedEffect(Unit) {
+        val initialized = withContext(Dispatchers.IO) {
+            val ctx = NexaNative.createContext()
+            if (ctx == 0L) {
+                Triple(0L, 0L, "Core initialization failed")
+            } else {
+                try {
+                    val snapshotRoot = File(appContext.filesDir, "nexa/snapshot")
+                    snapshotRoot.mkdirs()
+                    val snapshotDisks = File(snapshotRoot, "disks").apply { mkdirs() }
+                    val sessionId = NexaNative.createRecoveringSession(
+                        ctx, "Android session", 4096,
+                        File(snapshotRoot, "session.vm").absolutePath,
+                        snapshotDisks.absolutePath
+                    )
+                    if (sessionId == 0L) {
+                        Triple(ctx, 0L, "Session initialization failed: " + NexaNative.lastError(ctx))
+                    } else {
+                        val persistentDisk = File(appContext.filesDir, "nexa/guest-disk.img")
+                        var initStatus = "Ready"
+                        if (persistentDisk.isFile) {
+                            val attachResult = NexaNative.attachDisk(ctx, sessionId, persistentDisk.absolutePath)
+                            if (attachResult != 0) initStatus = "Disk recovery attach failed: " + NexaNative.lastError(ctx)
+                        }
+                        if (File(snapshotDisks, "manifest.txt").isFile) {
+                            val restoreResult = NexaNative.restoreSnapshot(ctx, sessionId, snapshotRoot.absolutePath)
+                            initStatus = if (restoreResult == 0) "Workspace restored" else "Workspace restore failed: " + NexaNative.lastError(ctx)
+                        }
+                        Triple(ctx, sessionId, initStatus)
+                    }
+                } catch (failure: Throwable) {
+                    NexaNative.destroyContext(ctx)
+                    throw failure
+                }
             }
-            if (File(snapshotDisks, "manifest.txt").isFile) {
-                val restoreResult = NexaNative.restoreSnapshot(ctx, session, snapshotRoot.absolutePath)
-                status = if (restoreResult == 0) "Workspace restored" else "Workspace restore failed: " + NexaNative.lastError(ctx)
-                recoveryReport = NexaNative.recoveryReport(ctx)
-                console = NexaNative.console(ctx, session)
-            } else if (status == "Initializing") status = "Ready"
-        } else status = "Core initialization failed"
+        }
+        context = initialized.first
+        session = initialized.second
+        status = initialized.third
+        if (context != 0L && session != 0L) {
+            recoveryReport = withContext(Dispatchers.IO) { NexaNative.recoveryReport(context) }
+            console = withContext(Dispatchers.IO) { NexaNative.console(context, session) }
+        }
+    }
+
+    DisposableEffect(context) {
+        val ownedContext = context
         onDispose {
-            running = false
-            if (ctx != 0L) NexaNative.destroyContext(ctx)
+            if (ownedContext != 0L) {
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    NexaNative.destroyContext(ownedContext)
+                }
+            }
         }
     }
 
     DisposableEffect(lifecycleOwner, context, session) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && context != 0L && session != 0L) {
+                running = false
+                val ctx = context
+                val activeSession = session
                 val root = File(appContext.filesDir, "nexa/snapshot")
+                val disks = File(root, "disks")
                 root.mkdirs()
-                NexaNative.saveSnapshot(context, session, root.absolutePath)
+                disks.mkdirs()
+
+                // ON_STOP is the last reliable lifecycle callback before Android
+                // may freeze or kill a background process. Wait for the durable
+                // bundle commit instead of launching a fire-and-forget coroutine.
+                val result = runBlocking(Dispatchers.IO) {
+                    NexaNative.saveSnapshot(ctx, activeSession, root.absolutePath)
+                }
+                val manifest = File(disks, "manifest.txt")
+                if (result != 0) {
+                    android.util.Log.e(
+                        "NexaMachine",
+                        "Background snapshot failed: " + NexaNative.lastError(ctx)
+                    )
+                } else {
+                    android.util.Log.i(
+                        "NexaMachine",
+                        "Background snapshot committed; manifestBytes=${manifest.length()}"
+                    )
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(running, context, session) {
@@ -127,7 +185,7 @@ private fun NexaScreen() {
             OutlinedButton(onClick = { val rc = NexaNative.detachDisk(context, session); diskStatus = if (rc == 0) "Disk detached" else NexaNative.lastError(context) }) { Text("Detach disk") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { val root = File(appContext.filesDir, "nexa/snapshot"); root.mkdirs(); val rc = NexaNative.saveSnapshot(context, session, root.absolutePath); status = if (rc == 0) "Snapshot saved" else NexaNative.lastError(context) }) { Text("Save snapshot") }
+            OutlinedButton(onClick = { val root = File(appContext.filesDir, "nexa/snapshot"); root.mkdirs(); File(root, "disks").mkdirs(); val rc = NexaNative.saveSnapshot(context, session, root.absolutePath); status = if (rc == 0) "Snapshot saved" else NexaNative.lastError(context) }) { Text("Save snapshot") }
             OutlinedButton(onClick = { running = false; val root = File(appContext.filesDir, "nexa/snapshot"); val rc = NexaNative.restoreSnapshot(context, session, root.absolutePath); status = if (rc == 0) "Snapshot restored" else NexaNative.lastError(context); console = NexaNative.console(context, session) }) { Text("Restore snapshot") }
         }
         OutlinedTextField(input, { input = it }, label = { Text("Guest keyboard input") }, modifier = Modifier.fillMaxWidth())

@@ -1,6 +1,9 @@
 name: C++ build and tests
 on:
+  # PR branches are validated by pull_request; only main needs a push run.
+  # This avoids running the full matrix twice for the same feature-branch commit.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -21,7 +24,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Qt6 (Linux)
         if: runner.os == 'Linux'
         run: sudo find /etc/apt/sources.list.d -type f -exec grep -l 'packages.microsoft.com' {} + | xargs -r sudo rm -f; sudo apt-get update; sudo apt-get install -y qt6-base-dev xvfb libssl-dev
@@ -30,7 +33,16 @@ jobs:
         run: brew install qt openssl
       - name: Install Qt6 (Windows)
         if: runner.os == 'Windows'
-        run: vcpkg install qtbase:x64-windows openssl:x64-windows
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: true
+      - name: Install OpenSSL (Windows)
+        if: runner.os == 'Windows'
+        run: vcpkg install openssl:x64-windows
       - name: Configure Linux
         if: runner.os == 'Linux'
         run: cmake -S . -B build -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=ON -DNEXA_REQUIRE_GUI=ON
@@ -39,7 +51,7 @@ jobs:
         run: cmake -S . -B build -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=ON -DNEXA_REQUIRE_GUI=ON -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DOPENSSL_ROOT_DIR="$(brew --prefix openssl)"
       - name: Configure Windows
         if: runner.os == 'Windows'
-        run: cmake -S . -B build -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=ON -DNEXA_REQUIRE_GUI=ON -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        run: cmake -S . -B build -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=ON -DNEXA_REQUIRE_GUI=ON -DQt6_DIR="$env:QT_ROOT_DIR/lib/cmake/Qt6" -DOPENSSL_ROOT_DIR="$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
@@ -70,9 +82,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $tool = Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed" -Filter windeployqt.exe -Recurse | Select-Object -First 1
-          if (-not $tool) { throw 'windeployqt was not found in vcpkg Qt installation' }
-          & $tool.FullName --release --no-translations build/Release/nexa_gui.exe
+          $tool = Join-Path $env:QT_ROOT_DIR 'bin/windeployqt.exe'
+          if (-not (Test-Path $tool)) { throw "windeployqt was not found at $tool" }
+          & $tool --release --no-translations build/Release/nexa_gui.exe
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
       - name: GUI launch and restart smoke (Windows)
         if: runner.os == 'Windows'
@@ -84,23 +96,51 @@ jobs:
             if ($proc.HasExited) { throw "GUI exited during smoke launch ($attempt)" }
             Stop-Process -Id $proc.Id -Force
           }
-      - name: Install staging smoke
+      - name: Install staging smoke (Unix)
+        if: runner.os != 'Windows'
         run: cmake --install build --config Release --prefix install-root
+      - name: Install staging smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installRoot = [System.IO.Path]::GetFullPath("install-root")
+          cmake --install build --config Release --prefix "$installRoot"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify staged installation
         shell: bash
         run: |
+          set -euo pipefail
           test -x install-root/bin/nexa || test -f install-root/bin/nexa.exe
           test -f install-root/bin/nexa_gui || test -f install-root/bin/nexa_gui.exe
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            test -x install-root/bin/nexa_gui
+            find install-root -type f -path '*/nexa_machine/nexa_gui' -print -quit | grep -q .
+            find install-root -type f -path '*/nexa/qt/libQt6Widgets.so*' -print -quit | grep -q .
+            find install-root -path '*/nexa/qt/plugins/platforms/libqxcb.so' -print -quit | grep -q .
+            xvfb-run -a bash -c 'set +e; timeout 8s "$1"; code=$?; test "$code" -eq 124 -o "$code" -eq 0' _ "$PWD/install-root/bin/nexa_gui"
+          fi
       - name: Package
         run: cpack --config build/CPackConfig.cmake -B release
       - name: Verify Unix package archive
         if: runner.os != 'Windows'
         shell: bash
         run: |
+          set -euo pipefail
           pkg="$(find release -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
           test -n "$pkg"
           tar -tzf "$pkg" | grep -E '(^|/)bin/nexa_gui$'
           tar -tzf "$pkg" | grep -E '(^|/)bin/nexa$'
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            package_root="$(mktemp -d)"
+            trap 'rm -rf "$package_root"' EXIT
+            tar -xzf "$pkg" -C "$package_root"
+            extracted="$(find "$package_root" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+            test -x "$extracted/bin/nexa_gui"
+            find "$extracted" -type f -path '*/nexa_machine/nexa_gui' -print -quit | grep -q .
+            find "$extracted" -type f -path '*/nexa/qt/libQt6Widgets.so*' -print -quit | grep -q .
+            find "$extracted" -path '*/nexa/qt/plugins/platforms/libqxcb.so' -print -quit | grep -q .
+            xvfb-run -a bash -c 'set +e; timeout 8s "$1"; code=$?; test "$code" -eq 124 -o "$code" -eq 0' _ "$extracted/bin/nexa_gui"
+          fi
       - name: Verify Windows package archive
         if: runner.os == 'Windows'
         shell: pwsh
@@ -142,7 +182,7 @@ jobs:
           if ($actual -ne $parts[0]) { throw 'Windows package checksum verification failed' }
           if (-not (Get-Content release/BUILDINFO.txt -Raw).Contains('${{ github.sha }}')) { throw 'BUILDINFO commit does not match workflow SHA' }
       - name: Upload package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-desktop-${{ runner.os }}
           path: release/*
@@ -156,7 +196,7 @@ jobs:
     timeout-minutes: 75
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Android SDK/NDK setup
         shell: bash
         run: |
@@ -171,7 +211,7 @@ jobs:
           "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'emulator' 'platform-tools' 'system-images;android-34;default;x86_64'
       - name: Build Android native core
         run: cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DNEXA_BUILD_HOST_TOOLS=OFF -DNEXA_BUILD_GUI=OFF -DBUILD_TESTING=OFF && cmake --build build-android --config Release --parallel
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -187,12 +227,26 @@ jobs:
           sha256sum app-debug.apk > SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Upload Android APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-android-debug-apk
           path: |
             mobile/android/app/build/outputs/apk/debug/app-debug.apk
             mobile/android/app/build/outputs/apk/debug/SHA256SUMS
+      - name: Enable KVM for Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo chmod 0666 /dev/kvm
+            ls -l /dev/kvm
+            test -r /dev/kvm && test -w /dev/kvm
+          else
+            echo "This runner has no /dev/kvm; Android emulator will use software acceleration." >&2
+          fi
       - name: Android instrumented tests
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -201,89 +255,43 @@ jobs:
           api-level: 34
           target: default
           arch: x86_64
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -accel off
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data
           emulator-boot-timeout: 900
           cores: 4
           ram-size: 4096
           heap-size: 512
           disable-animations: true
-          script: |
-            set -eu
-            adb wait-for-device
-            for attempt in $(seq 1 60); do
-              BOOTED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
-              [ "$BOOTED" = "1" ] && break
-              sleep 2
-            done
-            [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]
-            gradle -p mobile/android connectedDebugAndroidTest
-
-            # Install and exercise the real launcher app after instrumentation.
-            # Sending HOME allows the Activity's ON_STOP observer to persist the
-            # coordinated VM+disk bundle before force-stop kills the process.
-            gradle -p mobile/android installDebug
-            launch_and_capture_ui() {
-              adb shell am start -W -n com.nexa.machine/.MainActivity
-              for attempt in $(seq 1 30); do
-                adb shell rm -f /sdcard/nexa-window.xml
-                adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
-                adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
-                if grep -Fq 'Nexa Machine' /tmp/nexa-window.xml; then
-                  return 0
-                fi
-                sleep 1
-              done
-              echo 'Nexa launcher UI did not become visible' >&2
-              cat /tmp/nexa-window.xml >&2 || true
-              return 1
-            }
-            wait_for_status() {
-              expected="$1"
-              for attempt in $(seq 1 30); do
-                adb shell rm -f /sdcard/nexa-window.xml
-                adb shell uiautomator dump /sdcard/nexa-window.xml >/dev/null 2>&1 || true
-                adb exec-out cat /sdcard/nexa-window.xml 2>/dev/null | tr -d '\r' > /tmp/nexa-window.xml || true
-                if grep -Fq "$expected" /tmp/nexa-window.xml; then
-                  return 0
-                fi
-                sleep 1
-              done
-              echo "Expected app status not found: $expected" >&2
-              cat /tmp/nexa-window.xml >&2 || true
-              adb logcat -d -t 400 | tail -n 160 >&2
-              return 1
-            }
-            for cycle in 1 2; do
-              adb shell am force-stop com.nexa.machine || true
-              launch_and_capture_ui
-              if [ "$cycle" -eq 1 ]; then
-                # Instrumentation may already have produced a checkpoint,
-                # so accept either a clean first boot or a recovered startup.
-                if ! wait_for_status 'Ready'; then
-                  wait_for_status 'Workspace restored'
-                fi
-              else
-                wait_for_status 'Workspace restored'
-              fi
-              adb shell input keyevent KEYCODE_HOME
-              sleep 3
-              adb shell run-as com.nexa.machine test -s files/nexa/snapshot/disks/manifest.txt
-              adb shell am force-stop com.nexa.machine
-            done
-            launch_and_capture_ui
-            wait_for_status 'Workspace restored'
+          script: bash .github/scripts/android-emulator-recovery.sh
+      - name: Upload Android emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexa-android-emulator-diagnostics
+          path: |
+            mobile/android/app/build/nexa-ci-diagnostics/**
+            mobile/android/app/build/reports/androidTests/connected/**
+            mobile/android/app/build/outputs/androidTest-results/connected/**
+          if-no-files-found: warn
 
   ios-simulator:
     timeout-minutes: 60
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build iOS VM core
         run: cmake -S . -B build-ios -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DNEXA_BUILD_HOST_TOOLS=OFF -DNEXA_BUILD_GUI=OFF -DBUILD_TESTING=OFF && cmake --build build-ios --config Release --parallel
-      - name: Install iOS Simulator runtime
-        run: xcodebuild -downloadPlatform iOS && xcrun simctl list runtimes
+      - name: Initialize and verify iOS Simulator runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Prime CoreSimulator before any platform download/check. This avoids
+          # an intermittent CoreSimulator connection failure on hosted macOS.
+          xcrun simctl list >/dev/null
+          xcrun simctl list runtimes
+          RUNTIME_COUNT="$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; print(sum(1 for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("name", "").startswith("iOS ")))')"
+          test "$RUNTIME_COUNT" -gt 0 || { echo 'No available iOS Simulator runtime on this runner' >&2; exit 1; }
       - name: Build SwiftUI simulator app
         run: cd mobile/ios && xcodegen generate && xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios-app -configuration Debug CODE_SIGNING_ALLOWED=NO build && ditto -c -k --sequesterRsrc --keepParent build-ios-app/Build/Products/Debug-iphonesimulator/NexaMachine.app nexa-ios-simulator.zip
       - name: Generate and verify iOS simulator archive checksum
@@ -308,7 +316,7 @@ jobs:
           xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath build-ios-tests -resultBundlePath NexaMachineUITests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Upload simulator app and UI test evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-ios-simulator-and-test-results
           path: |
@@ -321,8 +329,8 @@ jobs:
     timeout-minutes: 75
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -371,7 +379,7 @@ jobs:
           (cd release/android && sha256sum app-release.apk app-release.aab > SHA256SUMS && sha256sum --check SHA256SUMS)
           grep -q 'Signer' "$RUNNER_TEMP/android-apk-signature.txt"
       - name: Upload signed Android artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-android-signed-apk-aab
           path: release/android/*
@@ -382,7 +390,7 @@ jobs:
     timeout-minutes: 75
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Import Apple distribution certificate and provisioning profile
@@ -439,7 +447,7 @@ jobs:
           cp "$RUNNER_TEMP/ios-signature.txt" "$GITHUB_WORKSPACE/release/ios/"
           (cd "$GITHUB_WORKSPACE/release/ios" && shasum -a 256 NexaMachine.xcarchive.zip > SHA256SUMS && shasum -a 256 --check SHA256SUMS)
       - name: Upload signed iOS archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nexa-ios-signed-xcarchive
           path: release/ios/*

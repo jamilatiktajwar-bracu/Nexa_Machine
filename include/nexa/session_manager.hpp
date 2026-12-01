@@ -29,6 +29,7 @@ public:
  SessionState run(const std::string& id,std::size_t instructionBudget=100000);
  void saveSnapshot(const std::string& id,const std::string& path)const;
  void loadSnapshot(const std::string& id,const std::string& path);
+ void adoptRestoredVmState(const std::string& id);
  VM& machine(const std::string& id);
  const VM& machine(const std::string& id)const;
 private:
