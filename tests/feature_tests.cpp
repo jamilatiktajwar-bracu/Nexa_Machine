@@ -41,7 +41,7 @@ int main() {
     std::remove(escapedConfigPath);
 
     const char* invalidConfigPath = "nexa_test_config_invalid.json";
-    { std::ofstream invalid(invalidConfigPath); invalid << R"({"name":"bad\\q escape"})"; }
+    { std::ofstream invalid(invalidConfigPath); invalid << R"({"name":"bad\q escape"})"; }
     bool invalidConfigRejected = false;
     try { (void)nexa::MachineConfig::load(invalidConfigPath); }
     catch (const std::runtime_error&) { invalidConfigRejected = true; }
