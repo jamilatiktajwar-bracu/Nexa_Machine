@@ -24,6 +24,30 @@ int main() {
     assert(loaded.ramBytes == 512);
     assert(loaded.diskBytes == 128);
 
+    // Config strings must remain valid JSON and round-trip quotes, slashes,
+    // backslashes and control characters without truncating values.
+    nexa::MachineConfig escapedConfig;
+    escapedConfig.name = "VM \"quoted\" \\ path\nline";
+    escapedConfig.diskPath = "disk \"image\" \\backup";
+    escapedConfig.ramBytes = 1024;
+    escapedConfig.diskBytes = 2048;
+    const char* escapedConfigPath = "nexa_test_config_escaped.json";
+    escapedConfig.save(escapedConfigPath);
+    const auto escapedLoaded = nexa::MachineConfig::load(escapedConfigPath);
+    assert(escapedLoaded.name == escapedConfig.name);
+    assert(escapedLoaded.diskPath == escapedConfig.diskPath);
+    assert(escapedLoaded.ramBytes == escapedConfig.ramBytes);
+    assert(escapedLoaded.diskBytes == escapedConfig.diskBytes);
+    std::remove(escapedConfigPath);
+
+    const char* invalidConfigPath = "nexa_test_config_invalid.json";
+    { std::ofstream invalid(invalidConfigPath); invalid << "{\\"name\\": \\"bad\\q escape\\"}"; }
+    bool invalidConfigRejected = false;
+    try { (void)nexa::MachineConfig::load(invalidConfigPath); }
+    catch (const std::runtime_error&) { invalidConfigRejected = true; }
+    assert(invalidConfigRejected);
+    std::remove(invalidConfigPath);
+
     nexa::VirtualDisk disk(diskPath, 128);
     disk.write(5, {1, 2, 3, 4});
     assert((disk.read(5, 4) == std::vector<unsigned char>{1, 2, 3, 4}));
