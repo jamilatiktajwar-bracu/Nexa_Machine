@@ -1,6 +1,12 @@
 # Nexa Machine
 
-> **Development status (2026-11-29):** The repository contains Nexa OS 2.32 recovery telemetry and 2.31 guarded allocation recovery. Platform work is in progress; do not treat a successful core compile as proof of signed, installable platform releases. The current validation checklist is in [Release validation](docs/RELEASE_VALIDATION.md).
+> **Development status (2026-12-01):** The repository contains Nexa OS 2.33 per-process page-fault accounting, 2.32 recovery telemetry, and 2.31 guarded allocation recovery. Platform work is in progress; do not treat a successful core compile as proof of signed, installable platform releases. The current validation checklist is in [Release validation](docs/RELEASE_VALIDATION.md).
+
+# Nexa OS 2.33 — Per-process page-fault accounting
+
+- `ProcessInfo` reports page-fault events for each process across its data and executable address spaces.
+- `ps` includes `page_faults`, making demand allocation and swap-in activity visible per process.
+- Per-address-space counters are removed when the address space is destroyed; the existing system-wide counter remains cumulative.
 
 # Nexa OS 2.32 — Recovery telemetry
 
@@ -74,7 +80,7 @@ Nexa is being designed around a portable C++20 VM/kernel core, so users can choo
 
 Nexa Machine is an educational C++20 virtual machine and OS-kernel simulator. It is not a hypervisor or a standalone bootable operating system.
 
-**Current kernel feature milestone: Nexa OS 2.32 (recovery telemetry).** The CMake project/package version is 2.34.0; this project version is not a claim that the guest-kernel feature series is also at 2.34. See the current cross-platform frontend/recovery status and release validation checklist.
+**Current kernel feature milestone: Nexa OS 2.33 (per-process page-fault accounting).** The CMake project/package version is 2.34.0; this project version is not a claim that the guest-kernel feature series is also at 2.34. See the current cross-platform frontend/recovery status and release validation checklist.
 
 Current kernel capabilities include:
 - Isolated guest processes with demand-paged virtual memory, TLB simulation, LRU replacement and optional disk-backed swap.
