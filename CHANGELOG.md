@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased] — Cross-platform recovery and CI hardening
+## [Unreleased] — Cross-platform recovery, memory observability and CI hardening
+- Added per-address-space page-fault counters and exposed combined data/executable fault totals in `ProcessInfo` and the `ps` command.
+- Added regression checks for demand-page and swap-in accounting, including the initial zero-fault process snapshot.
 - Remove duplicate mobile/signing job declarations from the CI workflow and standardize iOS PKCS#12 secret names across CI and release workflows.
 - Bundle the Linux Qt GUI with app-local Qt6 Widgets/Gui/Core libraries and the xcb platform plugin; launch through an app-relative wrapper without rewriting distro plugin RPATHs.
 - Verify staged and extracted Linux TGZ packages by launching the bundled GUI under Xvfb, not only checking that the executable is present.
