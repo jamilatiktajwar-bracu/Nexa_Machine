@@ -121,7 +121,7 @@ if(NEXA_BUILD_HOST_TOOLS)
  # Keep assertions active in Release test binaries; several legacy tests use assert
  # to execute API calls, and NDEBUG would silently remove those calls.
  if(BUILD_TESTING)
-  foreach(test_target nexa_tests nexa_platform_tests nexa_address_utils_tests nexa_disk_scheduler_tests nexa_session_tests nexa_snapshot_c_api_recovery_tests nexa_snapshot_running_restore_tests nexa_snapshot_manifest_security_tests nexa_vm_state_v5_tests nexa_snapshot_journal_tests nexa_c_api_tests nexa_workspace_tests nexa_feature_tests nexa_kernel_tests nexa_memory_tests nexa_os_tests)
+  foreach(test_target nexa_hypervisor_tests nexa_tests nexa_platform_tests nexa_address_utils_tests nexa_disk_scheduler_tests nexa_session_tests nexa_snapshot_c_api_recovery_tests nexa_snapshot_running_restore_tests nexa_snapshot_manifest_security_tests nexa_vm_state_v5_tests nexa_snapshot_journal_tests nexa_c_api_tests nexa_workspace_tests nexa_feature_tests nexa_kernel_tests nexa_memory_tests nexa_os_tests)
    if(TARGET ${test_target})
     if(MSVC)
      target_compile_options(${test_target} PRIVATE /UNDEBUG)
