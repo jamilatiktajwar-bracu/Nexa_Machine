@@ -18,6 +18,10 @@ int main() {
     auto result=backend->start(bad);
     assert(!result.success);
     assert(result.message.find("name")!=std::string::npos);
+    bad.name="invalid name";
+    result=backend->start(bad);
+    assert(!result.success);
+    assert(result.message.find("VM name")!=std::string::npos);
     bad.name="testvm";
     bad.vcpuCount=0;
     result=backend->start(bad);
