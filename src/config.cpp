@@ -31,7 +31,7 @@ std::string valueFor(const std::string& text,const std::string& key) {
     case 'u': {
      auto cp=hex4(i);
      if(cp>=0xd800&&cp<=0xdbff) {
-      if(text.size()-i<6||text[i+1]!='\\\\'||text[i+2]!='u') throw std::runtime_error("Missing JSON low surrogate");
+      if(text.size()-i<6||text[i+1]!='\\'||text[i+2]!='u') throw std::runtime_error("Missing JSON low surrogate");
       i+=2; const auto low=hex4(i); if(low<0xdc00||low>0xdfff) throw std::runtime_error("Invalid JSON low surrogate");
       cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);
      } else if(cp>=0xdc00&&cp<=0xdfff) throw std::runtime_error("Unexpected JSON low surrogate");
