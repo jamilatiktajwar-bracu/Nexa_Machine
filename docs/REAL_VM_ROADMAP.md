@@ -2,78 +2,64 @@
 
 ## Honest product boundary
 
-The current Nexa project is a portable educational instruction-set VM and OS
-simulator. It does not currently provide a hypervisor, execute x86/ARM guest
-instructions, or boot a general-purpose OS. The real-VM initiative is a separate
-runtime, not a replacement for the existing Nexa simulator.
+Nexa's original portable educational instruction-set VM remains separate from
+this real-guest runtime. The Linux backend in this branch launches QEMU with
+KVM acceleration; it does not implement CPU virtualization itself. Guest boot
+has not yet been verified on a KVM-capable host in this project.
 
-## Architecture direction
+## Current implementation (M1 foundation)
 
-- Preserve `nexa_vm_core` and its portable tests as the educational VM.
-- Introduce a distinct `nexa_hypervisor` runtime and platform-backend interface.
-- The first runtime should be a thin manager around a mature, installed
-  hypervisor/QEMU backend rather than attempting to implement x86 virtualization
-  from scratch.
-- The API in `include/nexa/hypervisor.hpp` is only a contract; no backend is
-  implemented by this change. UI must display backend capability and explicit
-  errors instead of pretending that a VM started.
+- Platform-neutral backend contract and Linux QEMU/KVM implementation.
+- QEMU executable discovery and /dev/kvm access check.
+- Safe argument-vector process launch (no shell), vCPU/RAM validation, ISO and
+  raw-disk file checks, and no silent TCG fallback.
+- Headless mode with QEMU monitor disabled; guest console/serial management is
+  not implemented yet.
+- Basic lifecycle controls: launch, SIGSTOP/SIGCONT pause/resume, termination,
+  and process exit observation.
+- Unit tests validate configuration failures and non-Linux factory behavior.
+  These are not guest boot or full process-lifecycle integration tests.
 
-## Milestones
+## Next milestones
 
-### M0 — API boundary (this PR)
-- Backend kinds and capability report.
-- Resource configuration (vCPU, RAM, boot image, disk).
-- Lifecycle/result contract with no simulation fallback.
-- Roadmap and truthful capability documentation.
+### M1 completion
+- Add configurable serial console/monitor socket and guest boot-state detection.
+- Add process lifecycle tests using a controllable test executable.
+- Run a real ISO smoke test on a KVM-enabled Linux host and publish evidence.
+- Better exit/wait error handling and graceful guest ACPI shutdown.
 
-### M1 — First runnable host backend
-- Linux: investigate KVM access and QEMU integration; prefer launching QEMU with
-  validated arguments and monitoring its lifecycle as the first usable path.
-- Windows: investigate WHP (Windows Hypervisor Platform) API and QEMU-WHPX.
-- macOS: investigate Hypervisor.framework and QEMU-HVF.
-- Start with one supported host (Linux/QEMU-KVM is the likely quickest vertical
-  slice); capability probing, process lifecycle, exit/error reporting, and a
-  smoke test for a small bootable ISO are acceptance criteria.
-- Keep host dependency optional and detected by CMake.
+### M2 — Configuration and manager
+- Versioned persistent VM configuration (JSON), schema validation, atomic save.
+- CLI commands: create, list, start, status, pause, resume, stop, delete.
+- Persist runtime PID/state safely and verify process identity before signaling;
+  never trust stale PID files blindly.
+- Disk creation through qemu-img with explicit format and confirmation for
+  destructive actions.
 
-### M2 — Guest boot and VM controls
-- ISO boot, console output, graceful ACPI shutdown, pause/resume, reset.
-- Persist machine configuration; safely validate paths and resource limits.
-- Headless CLI: create, start, list, status, stop, delete.
-
-### M3 — Virtual hardware and storage
-- VirtIO disk/network where available, sparse disk formats via backend tooling,
-  disk resize and backing chains.
-- Snapshot operations must be clearly classified as disk-only or full runtime
-  state; test restore failure and rollback.
+### M3 — Storage and virtual hardware
+- VirtIO disk/network configuration, sparse image formats, resize/backing chains.
+- Snapshot support with explicit disk-only versus runtime-state semantics and
+  restore/rollback tests.
 
 ### M4 — Networking and integration
-- NAT first, isolated VM network, then bridged networking with explicit host
-  permissions. Shared folders and clipboard are guest-agent dependent.
-- Device passthrough is a later, host-specific feature; never promise it as
-  cross-platform.
+- NAT first, isolated networks, then bridged networking with host permissions.
+- Shared folders/clipboard only with guest-agent support.
+- Device passthrough is host-specific and deferred.
 
-### M5 — GUI and cross-platform backends
-- UI consumes the backend API and shows real state/capabilities.
-- Add WHP/HVF/KVM support only after backend-specific CI and host tests exist.
-- Mobile platforms are not assumed to host general-purpose VMs; retain the
-  existing mobile simulator and document host restrictions.
+### M5 — GUI and cross-platform
+- GUI consumes the same VM manager API and shows real state/capabilities.
+- Implement WHP (Windows) and Hypervisor.framework (macOS) only with backend
+  tests and host integration validation.
+- Mobile platforms remain the educational simulator unless host virtualization
+  capabilities are explicitly supported.
 
-## Security and validation requirements
+## Security and validation
 
-- No shell-string concatenation for guest arguments; use argument arrays.
-- Validate ISO/disk paths, sizes, vCPU count, and memory before launch.
-- Do not run guest processes elevated by default.
-- Restrict backend permissions, document required host settings, and expose
-  failures without unsafe fallback.
-- Tests: config validation, backend state transitions, executable discovery,
-  argument construction, process exit/termination, timeout and cleanup.
-- Integration tests must be opt-in on runners with virtualization enabled;
-  regular CI must still test the manager and validation code without requiring
-  privileged KVM/WHP/HVF access.
-
-## Immediate next PR
-
-Implement a Linux-first external QEMU backend: dependency detection, safe process
-launch, capability probing, lifecycle and structured errors. Do not claim a
-guest OS boots until a host integration test verifies it on a KVM-capable host.
+- Do not concatenate shell commands; use argument vectors.
+- Restrict VM names to safe characters and validate resources and image paths.
+- Never run guest processes elevated by default.
+- Runtime state must be tied to verified process identity; protect config and
+  state directories against symlink/path traversal.
+- CI tests should not require privileged virtualization. Real KVM tests are
+  opt-in on suitable hosts.
+- Never claim an OS boot is verified until an integration test proves it.
