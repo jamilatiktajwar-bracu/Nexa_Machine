@@ -16,16 +16,16 @@ std::string valueFor(const std::string& text,const std::string& key) {
     case '"': case '\\': case '/': result.push_back(static_cast<char>(c)); break;
     case 'b': result.push_back('\b'); break; case 'f': result.push_back('\f'); break;
     case 'n': result.push_back('\n'); break; case 'r': result.push_back('\r'); break; case 't': result.push_back('\t'); break;
-    default: return {};
+    default: throw std::runtime_error("Invalid config JSON string escape");
    }
    escaped=false; continue;
   }
   if(c=='\\') { escaped=true; continue; }
   if(c=='"') return result;
-  if(c<0x20) return {};
+  if(c<0x20) throw std::runtime_error("Invalid config JSON control character");
   result.push_back(static_cast<char>(c));
  }
- return {};
+ throw std::runtime_error("Unterminated config JSON string");
 }
 std::string escapeJson(const std::string& value) {
  std::string out;
