@@ -48,6 +48,13 @@ int main() {
     assert(invalidConfigRejected);
     std::remove(invalidConfigPath);
 
+    const char* unicodeConfigPath = "nexa_test_config_unicode.json";
+    { std::ofstream unicode(unicodeConfigPath); unicode << R"({"name":"caf\\u00e9","disk_path":"\\uD83C\\uDF0D","ram_bytes":256,"disk_bytes":1})"; }
+    const auto unicodeConfig = nexa::MachineConfig::load(unicodeConfigPath);
+    assert(unicodeConfig.name == "caf\\xC3\\xA9");
+    assert(unicodeConfig.diskPath == "\\xF0\\x9F\\x8C\\x8D");
+    std::remove(unicodeConfigPath);
+
     nexa::VirtualDisk disk(diskPath, 128);
     disk.write(5, {1, 2, 3, 4});
     assert((disk.read(5, 4) == std::vector<unsigned char>{1, 2, 3, 4}));
