@@ -34,8 +34,9 @@ has not yet been verified on a KVM-capable host in this project.
 - CLI commands: create, list, start, status, pause, resume, stop, delete.
 - Persist runtime PID/state safely and verify process identity before signaling;
   never trust stale PID files blindly.
-- Disk creation through qemu-img with explicit format and confirmation for
-  destructive actions.
+- Linux qemu-img helper creates raw/qcow2 disks with argument-vector execution,
+  format/size validation, and refusal to overwrite existing paths; manager CLI and
+  persistent config remain pending.
 
 ### M3 — Storage and virtual hardware
 - VirtIO disk/network configuration, sparse image formats, resize/backing chains.
