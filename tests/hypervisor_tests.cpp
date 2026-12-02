@@ -5,6 +5,9 @@
 int main() {
     using namespace nexa::hypervisor;
     auto backend=createLinuxKvmBackend();
+    assert(!createVirtualDiskImage("", 1024).success);
+    assert(!createVirtualDiskImage("/tmp/nexa-test.img", 0).success);
+    assert(!createVirtualDiskImage("/tmp/nexa-test.img", 1024, "vdi").success);
 #if !defined(__linux__)
     assert(!backend);
     std::cout<<"Linux KVM backend unavailable on this platform; factory stub verified\n";
