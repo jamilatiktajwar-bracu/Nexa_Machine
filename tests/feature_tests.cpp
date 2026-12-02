@@ -24,6 +24,50 @@ int main() {
     assert(loaded.ramBytes == 512);
     assert(loaded.diskBytes == 128);
 
+    // Config strings must remain valid JSON and round-trip quotes, slashes,
+    // backslashes and control characters without truncating values.
+    nexa::MachineConfig escapedConfig;
+    escapedConfig.name = "VM \"quoted\" \\ path\nline";
+    escapedConfig.diskPath = "disk \"image\" \\backup";
+    escapedConfig.ramBytes = 1024;
+    escapedConfig.diskBytes = 2048;
+    const char* escapedConfigPath = "nexa_test_config_escaped.json";
+    escapedConfig.save(escapedConfigPath);
+    const auto escapedLoaded = nexa::MachineConfig::load(escapedConfigPath);
+    assert(escapedLoaded.name == escapedConfig.name);
+    assert(escapedLoaded.diskPath == escapedConfig.diskPath);
+    assert(escapedLoaded.ramBytes == escapedConfig.ramBytes);
+    assert(escapedLoaded.diskBytes == escapedConfig.diskBytes);
+    std::remove(escapedConfigPath);
+
+    const char* invalidConfigPath = "nexa_test_config_invalid.json";
+    { std::ofstream invalid(invalidConfigPath); invalid << R"({"name":"bad\q escape"})"; }
+    bool invalidConfigRejected = false;
+    try { (void)nexa::MachineConfig::load(invalidConfigPath); }
+    catch (const std::runtime_error&) { invalidConfigRejected = true; }
+    assert(invalidConfigRejected);
+    std::remove(invalidConfigPath);
+
+    const char* invalidSizeConfigPath = "nexa_test_config_invalid_size.json";
+    { std::ofstream invalid(invalidSizeConfigPath); invalid << R"({"disk_bytes":-1})"; }
+    bool negativeSizeRejected = false;
+    try { (void)nexa::MachineConfig::load(invalidSizeConfigPath); }
+    catch (const std::runtime_error&) { negativeSizeRejected = true; }
+    assert(negativeSizeRejected);
+    { std::ofstream invalid(invalidSizeConfigPath); invalid << R"({"disk_bytes":134217729})"; }
+    bool excessiveSizeRejected = false;
+    try { (void)nexa::MachineConfig::load(invalidSizeConfigPath); }
+    catch (const std::runtime_error&) { excessiveSizeRejected = true; }
+    assert(excessiveSizeRejected);
+    std::remove(invalidSizeConfigPath);
+
+    const char* unicodeConfigPath = "nexa_test_config_unicode.json";
+    { std::ofstream unicode(unicodeConfigPath); unicode << R"({"name":"caf\u00e9","disk_path":"\uD83C\uDF0D","ram_bytes":256,"disk_bytes":1})"; }
+    const auto unicodeConfig = nexa::MachineConfig::load(unicodeConfigPath);
+    assert(unicodeConfig.name == "caf\xC3\xA9");
+    assert(unicodeConfig.diskPath == "\xF0\x9F\x8C\x8D");
+    std::remove(unicodeConfigPath);
+
     nexa::VirtualDisk disk(diskPath, 128);
     disk.write(5, {1, 2, 3, 4});
     assert((disk.read(5, 4) == std::vector<unsigned char>{1, 2, 3, 4}));
