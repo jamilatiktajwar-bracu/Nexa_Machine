@@ -68,6 +68,12 @@ class Backend;
 // qemu-system-x86_64 and access to /dev/kvm.
 std::unique_ptr<Backend> createLinuxKvmBackend();
 
+// Creates a new sparse virtual disk with qemu-img. Existing files are never overwritten.
+// Supported formats are raw and qcow2; size must be greater than zero.
+OperationResult createVirtualDiskImage(const std::string& path,
+                                       std::uint64_t sizeBytes,
+                                       const std::string& format = "qcow2");
+
 class Backend {
 public:
     virtual ~Backend() = default;
