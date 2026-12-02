@@ -142,6 +142,30 @@ private:
     mutable pid_t pid_{-1};
     mutable RuntimeState state_{RuntimeState::Stopped};
 };
+OperationResult createVirtualDiskImage(const std::string& path, std::uint64_t sizeBytes, const std::string& format) {
+    if (path.empty()) return OperationResult::failure("Disk image path must not be empty");
+    if (sizeBytes == 0) return OperationResult::failure("Disk image size must be greater than zero");
+    if (format != "raw" && format != "qcow2") return OperationResult::failure("Disk format must be raw or qcow2");
+    if (path.find(',') != std::string::npos) return OperationResult::failure("Disk image path cannot contain commas");
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec) || ec) return OperationResult::failure("Refusing to overwrite an existing or inaccessible disk image path");
+    const char* configured = std::getenv("NEXA_QEMU_IMG");
+    std::string tool = configured && *configured ? configured : "qemu-img";
+    const pid_t child = ::fork();
+    if (child < 0) return OperationResult::failure(std::string("fork failed: ") + std::strerror(errno));
+    if (child == 0) {
+        ::execlp(tool.c_str(), tool.c_str(), "create", "-f", format.c_str(), path.c_str(),
+                 (std::to_string(sizeBytes) + "B").c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    int status = 0;
+    pid_t waited;
+    do { waited = ::waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (waited < 0) return OperationResult::failure(std::string("waitpid failed: ") + std::strerror(errno));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        return OperationResult::failure("qemu-img failed to create the virtual disk");
+    return OperationResult::ok("Virtual disk image created");
+}
 std::unique_ptr<Backend> createLinuxKvmBackend(){return std::make_unique<LinuxKvmBackend>();}
 } // namespace nexa::hypervisor
 #else
