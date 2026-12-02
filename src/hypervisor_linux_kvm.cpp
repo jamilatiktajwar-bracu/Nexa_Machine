@@ -171,5 +171,8 @@ std::unique_ptr<Backend> createLinuxKvmBackend(){return std::make_unique<LinuxKv
 #else
 namespace nexa::hypervisor {
 std::unique_ptr<Backend> createLinuxKvmBackend(){return nullptr;}
+OperationResult createVirtualDiskImage(const std::string&, std::uint64_t, const std::string&) {
+    return OperationResult::failure("Virtual disk creation through qemu-img is currently supported on Linux only");
+}
 }
 #endif
