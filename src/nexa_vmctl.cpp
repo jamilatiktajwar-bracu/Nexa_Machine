@@ -129,7 +129,7 @@ int main(int argc, char** argv) {
                 vcpus > std::numeric_limits<std::uint32_t>::max() ||
                 !parseUnsigned(argv[7], diskSizeGb) || diskSizeGb == 0 ||
                 diskSizeGb > std::numeric_limits<std::uint64_t>::max() / (1024ULL * 1024ULL * 1024ULL)) {
-                std::cerr << "Invalid memory or vCPU count (minimum memory: 128 MiB).\n";
+                std::cerr << "Invalid memory, vCPU count, or disk size (minimum memory: 128 MiB; disk size must be positive GiB).\n";
                 return 2;
             }
             VmConfig config;
