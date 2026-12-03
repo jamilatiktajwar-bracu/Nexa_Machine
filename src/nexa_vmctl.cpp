@@ -1,6 +1,8 @@
 #include "nexa/hypervisor.hpp"
 
 #include <charconv>
+#include <cstdlib>
+#include <stdexcept>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
