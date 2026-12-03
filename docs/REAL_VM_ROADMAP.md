@@ -12,13 +12,20 @@ has not yet been verified on a KVM-capable host in this project.
 - Platform-neutral backend contract and Linux QEMU/KVM implementation.
 - QEMU executable discovery and /dev/kvm access check.
 - Safe argument-vector process launch (no shell), vCPU/RAM validation, ISO and
-  raw-disk file checks, and no silent TCG fallback.
+  QCOW2 disk file checks, and no silent TCG fallback.
 - Headless mode with QEMU monitor disabled; guest console/serial management is
   not implemented yet.
 - Basic lifecycle controls: launch, SIGSTOP/SIGCONT pause/resume, termination,
   and process exit observation.
-- Unit tests validate configuration failures and non-Linux factory behavior.
-  These are not guest boot or full process-lifecycle integration tests.
+- Unit tests validate configuration failures, disk argument validation, and
+  non-Linux factory behavior. These are not guest boot or full process-lifecycle
+  integration tests.
+- `nexa-vm` CLI supports persistent version-1 `.nvm` definitions, list/show/delete,
+  and foreground run.
+- `nexa-vm create NAME MEMORY_MB VCPUS ISO_PATH DISK_PATH DISK_SIZE_GB` provisions
+  a sparse QCOW2 disk with `qemu-img`, then saves the VM definition. It refuses
+  existing disk paths and attempts to remove the newly created disk if config
+  persistence fails.
 
 ## Next milestones
 
@@ -26,17 +33,15 @@ has not yet been verified on a KVM-capable host in this project.
 - Add configurable serial console/monitor socket and guest boot-state detection.
 - Add process lifecycle tests using a controllable test executable.
 - Run a real ISO smoke test on a KVM-enabled Linux host and publish evidence.
-- Harden process exit observation, paused-process termination, and RAM alignment validation (latest changes).
 - Better lifecycle integration tests and graceful guest ACPI shutdown.
 
 ### M2 — Configuration and manager
-- Versioned persistent VM configuration (JSON), schema validation, atomic save.
-- CLI commands: create, list, start, status, pause, resume, stop, delete.
-- Persist runtime PID/state safely and verify process identity before signaling;
+- Harden versioned `.nvm` config persistence with durable atomic saves and
+  stronger path/symlink protections.
+- Add daemonized start/status/pause/resume/stop; current run command is
+  foreground-only and stops QEMU when Enter is pressed.
+- Persist runtime identity safely and verify process identity before signaling;
   never trust stale PID files blindly.
-- Linux qemu-img helper creates raw/qcow2 disks with argument-vector execution,
-  format/size validation, and refusal to overwrite existing paths; manager CLI and
-  persistent config remain pending.
 
 ### M3 — Storage and virtual hardware
 - VirtIO disk/network configuration, sparse image formats, resize/backing chains.
