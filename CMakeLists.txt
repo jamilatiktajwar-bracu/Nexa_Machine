@@ -8,6 +8,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Shared, portable VM engine and C ABI for desktop/mobile host frontends.
 add_library(nexa_hypervisor STATIC src/hypervisor_linux_kvm.cpp)
 target_include_directories(nexa_hypervisor PUBLIC include)
+
+# Real host-virtualization management CLI. This is separate from the
+# educational NexaOS simulator and always talks to a hypervisor backend.
+add_executable(nexa-vm src/nexa_vmctl.cpp)
+target_include_directories(nexa-vm PRIVATE include)
+target_link_libraries(nexa-vm PRIVATE nexa_hypervisor)
+install(TARGETS nexa-vm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(MSVC)
  target_compile_options(nexa_hypervisor PRIVATE /W4 /permissive-)
 else()
