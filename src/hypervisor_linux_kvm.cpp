@@ -95,7 +95,7 @@ public:
             "-smp",std::to_string(c.vcpuCount),"-m",std::to_string(c.memoryBytes/(1024*1024))+"M",
             "-name",c.name,"-display","none","-monitor","none"};
         if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
-        if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=raw,if=virtio"}); }
+        if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=qcow2,if=virtio"}); }
         args.insert(args.end(),{"-nic","user,model=virtio-net-pci"});
         std::vector<char*> argv; argv.reserve(args.size()+1);
         for (auto& a:args) argv.push_back(a.data());
