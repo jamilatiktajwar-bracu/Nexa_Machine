@@ -104,7 +104,7 @@ bool writeConfig(const fs::path& path, const VmConfig& config) {
 void usage() {
     std::cout <<
         "Nexa real VM manager (Linux KVM/QEMU backend)\n"
-        "  nexa-vm create NAME MEMORY_MB VCPUS ISO_PATH DISK_PATH\n"
+        "  nexa-vm create NAME MEMORY_MB VCPUS ISO_PATH DISK_PATH DISK_SIZE_GB\n"
         "  nexa-vm list\n"
         "  nexa-vm show NAME\n"
         "  nexa-vm delete NAME\n"
@@ -121,12 +121,14 @@ int main(int argc, char** argv) {
         std::error_code ec;
 
         if (command == "create") {
-            if (argc != 7 || !validName(argv[2])) { usage(); return 2; }
-            std::uint64_t memoryMb{}, vcpus{};
+            if (argc != 8 || !validName(argv[2])) { usage(); return 2; }
+            std::uint64_t memoryMb{}, vcpus{}, diskSizeGb{};
             if (!parseUnsigned(argv[3], memoryMb) || memoryMb < 128 ||
                 memoryMb > (std::numeric_limits<std::uint64_t>::max() / (1024ULL * 1024ULL)) ||
                 !parseUnsigned(argv[4], vcpus) || vcpus == 0 ||
-                vcpus > std::numeric_limits<std::uint32_t>::max()) {
+                vcpus > std::numeric_limits<std::uint32_t>::max() ||
+                !parseUnsigned(argv[7], diskSizeGb) || diskSizeGb == 0 ||
+                diskSizeGb > std::numeric_limits<std::uint64_t>::max() / (1024ULL * 1024ULL * 1024ULL)) {
                 std::cerr << "Invalid memory or vCPU count (minimum memory: 128 MiB).\n";
                 return 2;
             }
@@ -136,6 +138,7 @@ int main(int argc, char** argv) {
             config.vcpuCount = static_cast<std::uint32_t>(vcpus);
             config.bootImagePath = argv[5];
             config.diskImagePath = argv[6];
+            config.diskBytes = diskSizeGb * 1024ULL * 1024ULL * 1024ULL;
             if (config.bootImagePath.empty() || config.diskImagePath.empty()) {
                 std::cerr << "ISO and disk paths are required.\n";
                 return 2;
@@ -147,8 +150,16 @@ int main(int argc, char** argv) {
                 std::cerr << "VM already exists or its config cannot be inspected.\n";
                 return 1;
             }
-            if (!writeConfig(file, config)) throw std::runtime_error("Could not persist VM configuration");
-            std::cout << "Created VM " << config.name << " at " << file << '\n';
+            const auto disk = nexa::hypervisor::createVirtualDiskImage(config.diskImagePath, config.diskBytes, "qcow2");
+            if (!disk.success) throw std::runtime_error("Virtual disk creation failed: " + disk.message);
+            if (!writeConfig(file, config)) {
+                std::error_code cleanupError;
+                fs::remove(config.diskImagePath, cleanupError);
+                throw std::runtime_error("Could not persist VM configuration; newly created disk cleanup " +
+                    std::string(cleanupError ? "also failed: " + cleanupError.message() : "completed"));
+            }
+            std::cout << "Created VM " << config.name << " at " << file
+                      << "\nDisk: " << config.diskImagePath << " (" << diskSizeGb << " GiB, qcow2)\n";
             return 0;
         }
 
