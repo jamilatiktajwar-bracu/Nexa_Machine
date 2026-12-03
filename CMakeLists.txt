@@ -6,6 +6,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Shared, portable VM engine and C ABI for desktop/mobile host frontends.
+add_library(nexa_hypervisor STATIC src/hypervisor_linux_kvm.cpp)
+target_include_directories(nexa_hypervisor PUBLIC include)
+
+# Real host-virtualization management CLI. This is separate from the
+# educational NexaOS simulator and always talks to a hypervisor backend.
+add_executable(nexa-vm src/nexa_vmctl.cpp)
+target_include_directories(nexa-vm PRIVATE include)
+target_link_libraries(nexa-vm PRIVATE nexa_hypervisor)
+install(TARGETS nexa-vm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(MSVC)
+ target_compile_options(nexa_hypervisor PRIVATE /W4 /permissive-)
+else()
+ target_compile_options(nexa_hypervisor PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 add_library(nexa_vm_core STATIC src/vm.cpp src/assembler.cpp src/session_manager.cpp src/c_api.cpp src/virtual_disk.cpp)
 target_include_directories(nexa_vm_core PUBLIC include)
 set_target_properties(nexa_vm_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -33,6 +48,9 @@ if(NEXA_BUILD_HOST_TOOLS)
  include(CTest)
  if(BUILD_TESTING)
   target_compile_definitions(nexa_vm_core PRIVATE NEXA_ENABLE_TEST_HOOKS)
+  add_executable(nexa_hypervisor_tests tests/hypervisor_tests.cpp)
+  target_link_libraries(nexa_hypervisor_tests PRIVATE nexa_hypervisor)
+  add_test(NAME nexa_hypervisor_tests COMMAND nexa_hypervisor_tests)
   add_executable(nexa_tests tests/assembler_tests.cpp)
   target_link_libraries(nexa_tests PRIVATE nexa_vm_core)
   add_executable(nexa_platform_tests tests/platform_tests.cpp src/platform.cpp)
@@ -110,7 +128,7 @@ if(NEXA_BUILD_HOST_TOOLS)
  # Keep assertions active in Release test binaries; several legacy tests use assert
  # to execute API calls, and NDEBUG would silently remove those calls.
  if(BUILD_TESTING)
-  foreach(test_target nexa_tests nexa_platform_tests nexa_address_utils_tests nexa_disk_scheduler_tests nexa_session_tests nexa_snapshot_c_api_recovery_tests nexa_snapshot_running_restore_tests nexa_snapshot_manifest_security_tests nexa_vm_state_v5_tests nexa_snapshot_journal_tests nexa_c_api_tests nexa_workspace_tests nexa_feature_tests nexa_kernel_tests nexa_memory_tests nexa_os_tests)
+  foreach(test_target nexa_hypervisor_tests nexa_tests nexa_platform_tests nexa_address_utils_tests nexa_disk_scheduler_tests nexa_session_tests nexa_snapshot_c_api_recovery_tests nexa_snapshot_running_restore_tests nexa_snapshot_manifest_security_tests nexa_vm_state_v5_tests nexa_snapshot_journal_tests nexa_c_api_tests nexa_workspace_tests nexa_feature_tests nexa_kernel_tests nexa_memory_tests nexa_os_tests)
    if(TARGET ${test_target})
     if(MSVC)
      target_compile_options(${test_target} PRIVATE /UNDEBUG)

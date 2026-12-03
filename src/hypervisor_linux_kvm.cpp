@@ -1,0 +1,228 @@
+#include "nexa/hypervisor.hpp"
+
+#if defined(__linux__)
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <cstdlib>
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <filesystem>
+#include <thread>
+#include <chrono>
+#include <algorithm>
+#include <cctype>
+
+namespace nexa::hypervisor {
+namespace {
+std::string findQemu() {
+    for (const char* candidate : {"/usr/bin/qemu-system-x86_64", "/usr/local/bin/qemu-system-x86_64"}) {
+        if (::access(candidate, X_OK) == 0) return candidate;
+    }
+    const char* path = std::getenv("PATH");
+    if (!path) return {};
+    std::string paths(path);
+    std::size_t pos = 0;
+    while (pos <= paths.size()) {
+        const auto end = paths.find(':', pos);
+        const auto dir = paths.substr(pos, end == std::string::npos ? std::string::npos : end-pos);
+        const auto candidate = (std::filesystem::path(dir.empty()?".":dir) / "qemu-system-x86_64").string();
+        if (::access(candidate.c_str(), X_OK) == 0) return candidate;
+        if (end == std::string::npos) break;
+        pos = end + 1;
+    }
+    return {};
+}
+bool validConfig(const VmConfig& c, std::string& reason) {
+    if (c.name.empty()) { reason="VM name must not be empty"; return false; }
+    if (!std::all_of(c.name.begin(), c.name.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.'; })) { reason="VM name may contain only letters, digits, dot, underscore, and hyphen"; return false; }
+    if (c.vcpuCount == 0 || c.vcpuCount > 256) { reason="vCPU count must be between 1 and 256"; return false; }
+    constexpr std::uint64_t minRam=128ULL*1024*1024, maxRam=1024ULL*1024*1024*1024;
+    if (c.memoryBytes < minRam || c.memoryBytes > maxRam) { reason="RAM must be between 128 MiB and 1 TiB"; return false; }
+    if (c.memoryBytes % (1024ULL * 1024ULL) != 0) { reason="RAM size must be a whole number of MiB"; return false; }
+    if (c.bootImagePath.empty() && c.diskImagePath.empty()) { reason="Specify a boot ISO or virtual disk image"; return false; }
+    // Use error_code overloads: malformed paths and permission failures must
+    // become ordinary validation errors, never filesystem exceptions.
+    std::error_code ec;
+    if (!c.bootImagePath.empty()) {
+        const bool regular = std::filesystem::is_regular_file(c.bootImagePath, ec);
+        if (ec || !regular) { reason="Boot image does not exist, is inaccessible, or is not a regular file"; return false; }
+    }
+    if (!c.diskImagePath.empty()) {
+        if (c.diskImagePath.find(',') != std::string::npos) { reason="Disk image path cannot contain commas with the current QEMU drive syntax"; return false; }
+        ec.clear();
+        const bool regular = std::filesystem::is_regular_file(c.diskImagePath, ec);
+        if (ec || !regular) { reason="Disk image does not exist, is inaccessible, or is not a regular file"; return false; }
+    }
+    return true;
+}
+}
+
+class LinuxKvmBackend final : public Backend {
+public:
+    ~LinuxKvmBackend() override { stop(); }
+    BackendCapabilities capabilities() const override {
+        const auto qemu=findQemu();
+        const bool kvm=::access("/dev/kvm", R_OK|W_OK)==0;
+        return {BackendKind::LinuxKvm, "QEMU/KVM (x86_64)", kvm && !qemu.empty(),
+                !qemu.empty(), false, !qemu.empty(),
+                qemu.empty() ? "qemu-system-x86_64 is not installed" :
+                (kvm ? "QEMU found; /dev/kvm is accessible" : "QEMU found, but /dev/kvm access is unavailable")};
+    }
+    RuntimeState state() const noexcept override {
+        if (pid_ <= 0) return state_;
+        int status=0;
+        const auto result=::waitpid(pid_, &status, WNOHANG);
+        if (result == pid_) {
+            pid_=-1;
+            state_ = (WIFEXITED(status) && WEXITSTATUS(status)==0) ? RuntimeState::Stopped : RuntimeState::Failed;
+        } else if (result < 0 && errno == ECHILD) {
+            pid_=-1;
+            state_=RuntimeState::Failed;
+        }
+        return state_;
+    }
+    OperationResult start(const VmConfig& c) override {
+        if (state()!=RuntimeState::Stopped || pid_>0) return OperationResult::failure("VM is not stopped");
+        std::string error;
+        if (!validConfig(c,error)) return OperationResult::failure(error);
+        const auto qemu=findQemu();
+        if (qemu.empty()) return OperationResult::failure("QEMU is missing; install qemu-system-x86");
+        if (::access("/dev/kvm", R_OK|W_OK)!=0) return OperationResult::failure("KVM unavailable or permission denied (/dev/kvm); refusing software-emulation fallback");
+        std::vector<std::string> args{qemu,"-enable-kvm","-machine","q35,accel=kvm","-cpu","host",
+            "-smp",std::to_string(c.vcpuCount),"-m",std::to_string(c.memoryBytes/(1024*1024))+"M",
+            "-name",c.name,"-display","none","-monitor","none"};
+        if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
+        if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=qcow2,if=virtio"}); }
+        args.insert(args.end(),{"-nic","user,model=virtio-net-pci"});
+        std::vector<char*> argv; argv.reserve(args.size()+1);
+        for (auto& a:args) argv.push_back(a.data());
+        argv.push_back(nullptr);
+        int pipefd[2];
+        if (::pipe(pipefd)!=0) return OperationResult::failure(std::string("pipe failed: ")+std::strerror(errno));
+        ::fcntl(pipefd[1],F_SETFD,FD_CLOEXEC);
+        const pid_t child=::fork();
+        if (child<0) { ::close(pipefd[0]);::close(pipefd[1]);return OperationResult::failure(std::string("fork failed: ")+std::strerror(errno)); }
+        if (child==0) {
+            ::close(pipefd[0]);
+            ::execv(qemu.c_str(),argv.data());
+            const int e=errno;
+            (void)::write(pipefd[1],&e,sizeof(e));
+            _exit(127);
+        }
+        ::close(pipefd[1]);
+        int execErr=0;
+        const ssize_t n=::read(pipefd[0],&execErr,sizeof(execErr));
+        ::close(pipefd[0]);
+        if (n>0) { ::waitpid(child,nullptr,0);return OperationResult::failure(std::string("QEMU exec failed: ")+std::strerror(execErr)); }
+        pid_=child; state_=RuntimeState::Running;
+        // Catch immediate QEMU startup failures (bad device arguments, missing
+        // runtime libraries, etc.) instead of reporting a false running state.
+        for (int attempt=0; attempt<4; ++attempt) {
+            int status=0;
+            const auto observed=::waitpid(pid_, &status, WNOHANG);
+            if (observed == pid_) {
+                pid_=-1;
+                state_=(WIFEXITED(status) && WEXITSTATUS(status)==0)
+                    ? RuntimeState::Stopped : RuntimeState::Failed;
+                return OperationResult::failure("QEMU exited immediately after launch");
+            }
+            if (observed < 0 && errno == ECHILD) {
+                pid_=-1;
+                state_=RuntimeState::Failed;
+                return OperationResult::failure("QEMU child process could not be observed");
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        return OperationResult::ok("QEMU/KVM process launched; guest boot is asynchronous");
+    }
+    OperationResult pause() override { if(state()!=RuntimeState::Running||pid_<=0)return OperationResult::failure("VM is not running"); if(::kill(pid_,SIGSTOP)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Paused;return OperationResult::ok("VM paused"); }
+    OperationResult resume() override { if(state()!=RuntimeState::Paused||pid_<=0)return OperationResult::failure("VM is not paused");if(::kill(pid_,SIGCONT)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Running;return OperationResult::ok("VM resumed");}
+    OperationResult requestShutdown() override { if(pid_<=0||state()==RuntimeState::Stopped)return OperationResult::failure("VM is not running");if(state()==RuntimeState::Paused)(void)::kill(pid_,SIGCONT);if(::kill(pid_,SIGTERM)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Stopping;return OperationResult::ok("QEMU termination requested; this is not guest ACPI shutdown");}
+    OperationResult stop() override {
+        if (pid_ <= 0) {
+            state_ = RuntimeState::Stopped;
+            return OperationResult::ok("VM already stopped");
+        }
+        const pid_t child = pid_;
+        if (state_ == RuntimeState::Paused && ::kill(child, SIGCONT) != 0 && errno != ESRCH)
+            return OperationResult::failure(std::string("Could not resume paused QEMU process: ") + std::strerror(errno));
+
+        // Never signal a PID after waitpid reports ECHILD: it may have been
+        // reaped elsewhere and the numeric PID may already belong to another process.
+        if (::kill(child, SIGTERM) != 0 && errno != ESRCH)
+            return OperationResult::failure(std::string("Could not terminate QEMU process: ") + std::strerror(errno));
+
+        for (int i = 0; i < 30; ++i) {
+            int status = 0;
+            const pid_t result = ::waitpid(child, &status, WNOHANG);
+            if (result == child) {
+                pid_ = -1;
+                state_ = RuntimeState::Stopped;
+                return OperationResult::ok("QEMU stopped");
+            }
+            if (result < 0) {
+                if (errno == EINTR) continue;
+                if (errno == ECHILD) {
+                    pid_ = -1;
+                    state_ = RuntimeState::Failed;
+                    return OperationResult::failure("QEMU child was already reaped; refusing to signal a potentially reused PID");
+                }
+                return OperationResult::failure(std::string("waitpid failed: ") + std::strerror(errno));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+
+        // The child is still ours because waitpid has not reported ECHILD.
+        if (::kill(child, SIGKILL) != 0 && errno != ESRCH)
+            return OperationResult::failure(std::string("Could not force-stop QEMU: ") + std::strerror(errno));
+        int status = 0;
+        pid_t result;
+        do { result = ::waitpid(child, &status, 0); } while (result < 0 && errno == EINTR);
+        pid_ = -1;
+        if (result < 0 && errno != ECHILD) {
+            state_ = RuntimeState::Failed;
+            return OperationResult::failure(std::string("Could not reap QEMU process: ") + std::strerror(errno));
+        }
+        state_ = RuntimeState::Stopped;
+        return OperationResult::ok("QEMU force-stopped after timeout");
+    }
+private:
+    mutable pid_t pid_{-1};
+    mutable RuntimeState state_{RuntimeState::Stopped};
+};
+OperationResult createVirtualDiskImage(const std::string& path, std::uint64_t sizeBytes, const std::string& format) {
+    if (path.empty()) return OperationResult::failure("Disk image path must not be empty");
+    if (sizeBytes == 0) return OperationResult::failure("Disk image size must be greater than zero");
+    if (format != "raw" && format != "qcow2") return OperationResult::failure("Disk format must be raw or qcow2");
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec) || ec) return OperationResult::failure("Refusing to overwrite an existing or inaccessible disk image path");
+    const char* configured = std::getenv("NEXA_QEMU_IMG");
+    std::string tool = configured && *configured ? configured : "qemu-img";
+    const pid_t child = ::fork();
+    if (child < 0) return OperationResult::failure(std::string("fork failed: ") + std::strerror(errno));
+    if (child == 0) {
+        ::execlp(tool.c_str(), tool.c_str(), "create", "-f", format.c_str(), path.c_str(),
+                 (std::to_string(sizeBytes) + "B").c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    int status = 0;
+    pid_t waited;
+    do { waited = ::waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (waited < 0) return OperationResult::failure(std::string("waitpid failed: ") + std::strerror(errno));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        return OperationResult::failure("qemu-img failed to create the virtual disk");
+    return OperationResult::ok("Virtual disk image created");
+}
+std::unique_ptr<Backend> createLinuxKvmBackend(){return std::make_unique<LinuxKvmBackend>();}
+} // namespace nexa::hypervisor
+#else
+namespace nexa::hypervisor {
+std::unique_ptr<Backend> createLinuxKvmBackend(){return nullptr;}
+OperationResult createVirtualDiskImage(const std::string&, std::uint64_t, const std::string&) {
+    return OperationResult::failure("Virtual disk creation through qemu-img is currently supported on Linux only");
+}
+}
+#endif
