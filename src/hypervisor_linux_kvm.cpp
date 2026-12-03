@@ -43,9 +43,19 @@ bool validConfig(const VmConfig& c, std::string& reason) {
     if (c.memoryBytes < minRam || c.memoryBytes > maxRam) { reason="RAM must be between 128 MiB and 1 TiB"; return false; }
     if (c.memoryBytes % (1024ULL * 1024ULL) != 0) { reason="RAM size must be a whole number of MiB"; return false; }
     if (c.bootImagePath.empty() && c.diskImagePath.empty()) { reason="Specify a boot ISO or virtual disk image"; return false; }
-    if (!c.bootImagePath.empty() && (!std::filesystem::is_regular_file(c.bootImagePath) || !std::filesystem::exists(c.bootImagePath))) { reason="Boot image does not exist or is not a regular file"; return false; }
-    if (!c.diskImagePath.empty() && c.diskImagePath.find(',') != std::string::npos) { reason="Disk image path cannot contain commas with the current QEMU drive syntax"; return false; }
-    if (!c.diskImagePath.empty() && (!std::filesystem::is_regular_file(c.diskImagePath) || !std::filesystem::exists(c.diskImagePath))) { reason="Disk image does not exist or is not a regular file"; return false; }
+    // Use error_code overloads: malformed paths and permission failures must
+    // become ordinary validation errors, never filesystem exceptions.
+    std::error_code ec;
+    if (!c.bootImagePath.empty()) {
+        const bool regular = std::filesystem::is_regular_file(c.bootImagePath, ec);
+        if (ec || !regular) { reason="Boot image does not exist, is inaccessible, or is not a regular file"; return false; }
+    }
+    if (!c.diskImagePath.empty()) {
+        if (c.diskImagePath.find(',') != std::string::npos) { reason="Disk image path cannot contain commas with the current QEMU drive syntax"; return false; }
+        ec.clear();
+        const bool regular = std::filesystem::is_regular_file(c.diskImagePath, ec);
+        if (ec || !regular) { reason="Disk image does not exist, is inaccessible, or is not a regular file"; return false; }
+    }
     return true;
 }
 }
@@ -132,11 +142,52 @@ public:
     OperationResult resume() override { if(state()!=RuntimeState::Paused||pid_<=0)return OperationResult::failure("VM is not paused");if(::kill(pid_,SIGCONT)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Running;return OperationResult::ok("VM resumed");}
     OperationResult requestShutdown() override { if(pid_<=0||state()==RuntimeState::Stopped)return OperationResult::failure("VM is not running");if(state()==RuntimeState::Paused)(void)::kill(pid_,SIGCONT);if(::kill(pid_,SIGTERM)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Stopping;return OperationResult::ok("QEMU termination requested; this is not guest ACPI shutdown");}
     OperationResult stop() override {
-        if(pid_<=0){state_=RuntimeState::Stopped;return OperationResult::ok("VM already stopped");}
-        if (state_ == RuntimeState::Paused) (void)::kill(pid_,SIGCONT);
-        (void)::kill(pid_,SIGTERM);
-        for(int i=0;i<30;++i){int status=0;const auto r=::waitpid(pid_,&status,WNOHANG);if(r==pid_){pid_=-1;state_=RuntimeState::Stopped;return OperationResult::ok("QEMU stopped");}std::this_thread::sleep_for(std::chrono::milliseconds(100));}
-        (void)::kill(pid_,SIGKILL);int status=0;(void)::waitpid(pid_,&status,0);pid_=-1;state_=RuntimeState::Stopped;return OperationResult::ok("QEMU force-stopped after timeout");
+        if (pid_ <= 0) {
+            state_ = RuntimeState::Stopped;
+            return OperationResult::ok("VM already stopped");
+        }
+        const pid_t child = pid_;
+        if (state_ == RuntimeState::Paused && ::kill(child, SIGCONT) != 0 && errno != ESRCH)
+            return OperationResult::failure(std::string("Could not resume paused QEMU process: ") + std::strerror(errno));
+
+        // Never signal a PID after waitpid reports ECHILD: it may have been
+        // reaped elsewhere and the numeric PID may already belong to another process.
+        if (::kill(child, SIGTERM) != 0 && errno != ESRCH)
+            return OperationResult::failure(std::string("Could not terminate QEMU process: ") + std::strerror(errno));
+
+        for (int i = 0; i < 30; ++i) {
+            int status = 0;
+            const pid_t result = ::waitpid(child, &status, WNOHANG);
+            if (result == child) {
+                pid_ = -1;
+                state_ = RuntimeState::Stopped;
+                return OperationResult::ok("QEMU stopped");
+            }
+            if (result < 0) {
+                if (errno == EINTR) continue;
+                if (errno == ECHILD) {
+                    pid_ = -1;
+                    state_ = RuntimeState::Failed;
+                    return OperationResult::failure("QEMU child was already reaped; refusing to signal a potentially reused PID");
+                }
+                return OperationResult::failure(std::string("waitpid failed: ") + std::strerror(errno));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+
+        // The child is still ours because waitpid has not reported ECHILD.
+        if (::kill(child, SIGKILL) != 0 && errno != ESRCH)
+            return OperationResult::failure(std::string("Could not force-stop QEMU: ") + std::strerror(errno));
+        int status = 0;
+        pid_t result;
+        do { result = ::waitpid(child, &status, 0); } while (result < 0 && errno == EINTR);
+        pid_ = -1;
+        if (result < 0 && errno != ECHILD) {
+            state_ = RuntimeState::Failed;
+            return OperationResult::failure(std::string("Could not reap QEMU process: ") + std::strerror(errno));
+        }
+        state_ = RuntimeState::Stopped;
+        return OperationResult::ok("QEMU force-stopped after timeout");
     }
 private:
     mutable pid_t pid_{-1};
@@ -146,7 +197,6 @@ OperationResult createVirtualDiskImage(const std::string& path, std::uint64_t si
     if (path.empty()) return OperationResult::failure("Disk image path must not be empty");
     if (sizeBytes == 0) return OperationResult::failure("Disk image size must be greater than zero");
     if (format != "raw" && format != "qcow2") return OperationResult::failure("Disk format must be raw or qcow2");
-    if (path.find(',') != std::string::npos) return OperationResult::failure("Disk image path cannot contain commas");
     std::error_code ec;
     if (std::filesystem::exists(path, ec) || ec) return OperationResult::failure("Refusing to overwrite an existing or inaccessible disk image path");
     const char* configured = std::getenv("NEXA_QEMU_IMG");
