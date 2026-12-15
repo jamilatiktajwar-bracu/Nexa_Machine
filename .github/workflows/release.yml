@@ -18,7 +18,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Qt (Linux)
         if: runner.os == 'Linux'
         run: sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d | xargs -r sudo rm -f && sudo apt-get update && sudo apt-get install -y qt6-base-dev
@@ -45,7 +45,7 @@ jobs:
           find release -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum > .nexa-SHA256SUMS.tmp
           mv .nexa-SHA256SUMS.tmp release/SHA256SUMS
           sha256sum -c release/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: nexa-desktop-${{ runner.os }}
           path: release/*
@@ -58,12 +58,12 @@ jobs:
     env:
       NEXA_ANDROID_SIGNING_READY: ${{ secrets.NEXA_ANDROID_KEYSTORE_BASE64 != '' && secrets.NEXA_ANDROID_STORE_PASSWORD != '' && secrets.NEXA_ANDROID_KEY_ALIAS != '' && secrets.NEXA_ANDROID_KEY_PASSWORD != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Export Android signing readiness
         id: android-signing-state
         shell: bash
         run: printf 'ready=%s\n' "$NEXA_ANDROID_SIGNING_READY" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -154,7 +154,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
           sha256sum "$APK" > "$APK.sha256"
           sha256sum -c "$APK.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: nexa-android-release
           path: |
@@ -173,7 +173,7 @@ jobs:
     env:
       NEXA_IOS_SIGNING_READY: ${{ secrets.NEXA_IOS_DISTRIBUTION_P12_BASE64 != '' && secrets.NEXA_IOS_DISTRIBUTION_P12_PASSWORD != '' && secrets.NEXA_IOS_PROVISIONING_PROFILE_BASE64 != '' && secrets.NEXA_IOS_TEAM_ID != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Export iOS signing readiness
         id: ios-signing-state
         shell: bash
@@ -219,7 +219,7 @@ jobs:
       - name: Build iOS Simulator preview
         if: env.NEXA_IOS_SIGNING_READY != 'true'
         run: cd mobile/ios && xcodebuild -project NexaMachine.xcodeproj -scheme NexaMachine -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ios-preview CODE_SIGNING_ALLOWED=NO build && ditto -c -k --sequesterRsrc --keepParent build-ios-preview/Build/Products/Debug-iphonesimulator/NexaMachine.app nexa-ios-simulator.zip && shasum -a 256 nexa-ios-simulator.zip > nexa-ios-simulator.zip.sha256 && shasum -a 256 -c nexa-ios-simulator.zip.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: nexa-ios-release
           path: |
@@ -232,7 +232,7 @@ jobs:
     needs: [desktop, android, ios]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
