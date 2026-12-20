@@ -593,7 +593,8 @@ int main(int argc, char** argv) {
             if (command == "show") {
                 std::cout << "Name: " << config.name << "\nvCPU: " << config.vcpuCount
                           << "\nMemory: " << config.memoryBytes << " bytes\nISO: "
-                          << config.bootImagePath << "\nDisk: " << config.diskImagePath << '\n';
+                          << config.bootImagePath << "\nDisk: " << config.diskImagePath
+                          << " (" << config.diskImageFormat << ")\n";
                 return 0;
             }
             auto backend = nexa::hypervisor::createLinuxKvmBackend();
