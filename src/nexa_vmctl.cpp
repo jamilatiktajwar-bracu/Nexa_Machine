@@ -175,7 +175,11 @@ bool processHasServiceArguments(pid_t pid, const std::string& name) {
 }
 
 bool serviceIdentityMatches(const fs::path& root, const std::string& name) {
-    std::ifstream input(serviceIdentityPath(root, name));
+    struct stat identityStat{};
+    const auto identityPath = serviceIdentityPath(root, name);
+    if (::lstat(identityPath.c_str(), &identityStat) != 0 ||
+        !S_ISREG(identityStat.st_mode) || identityStat.st_uid != ::getuid()) return false;
+    std::ifstream input(identityPath);
     if (!input) return false;
     std::uint64_t pidValue = 0, expectedTicks = 0, uidValue = 0;
     unsigned version = 0;
@@ -206,7 +210,7 @@ bool writeServiceIdentity(const fs::path& root, const std::string& name) {
     if (!readProcessStartTicks(::getpid(), ticks)) return false;
     const auto path = serviceIdentityPath(root, name);
     const auto temporary = path + ".tmp";
-    const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return false;
     const std::string record = "version=1\npid=" + std::to_string(::getpid()) +
         "\nstart_ticks=" + std::to_string(ticks) + "\nuid=" + std::to_string(::getuid()) +
@@ -552,11 +556,11 @@ int main(int argc, char** argv) {
             std::string line;
             while (std::cout << "nexa-vm> " && std::getline(std::cin, line)) {
                 if (line == "status") {
-                    std::cout << "State: " << static_cast<int>(backend->state()) << '\\n';
+                    std::cout << "State: " << static_cast<int>(backend->state()) << '\n';
                 } else if (line == "pause") {
-                    const auto result = backend->pause(); std::cout << result.message << '\\n';
+                    const auto result = backend->pause(); std::cout << result.message << '\n';
                 } else if (line == "resume") {
-                    const auto result = backend->resume(); std::cout << result.message << '\\n';
+                    const auto result = backend->resume(); std::cout << result.message << '\n';
                 } else if (line == "shutdown") {
                     const auto result = backend->requestShutdown(); std::cout << result.message << '\n';
                 } else if (line == "console") {
@@ -569,7 +573,7 @@ int main(int argc, char** argv) {
             }
             const auto stopped = backend->stop();
             if (!stopped.success) throw std::runtime_error(stopped.message);
-            std::cout << stopped.message << '\\n';
+            std::cout << stopped.message << '\n';
             return 0;
         }
         usage();
