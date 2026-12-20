@@ -12,6 +12,17 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+#include <chrono>
+#include <thread>
+#if defined(__linux__)
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 using nexa::hypervisor::VmConfig;
@@ -101,6 +112,28 @@ bool writeConfig(const fs::path& path, const VmConfig& config) {
     return true;
 }
 
+#if defined(__linux__)
+std::string monitorPath(const fs::path& root, const std::string& name) { return (root / (name + ".monitor")).string(); }
+std::string serialPath(const fs::path& root, const std::string& name) { return (root / (name + ".serial.log")).string(); }
+std::string sendMonitorCommand(const std::string& path, const std::string& command) {
+    if (path.size() >= sizeof(sockaddr_un::sun_path)) throw std::runtime_error("Monitor socket path is too long");
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) throw std::runtime_error(std::string("Cannot create monitor socket: ") + std::strerror(errno));
+    timeval timeout{2, 0}; (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    sockaddr_un address{}; address.sun_family = AF_UNIX;
+    std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+        const std::string error = std::strerror(errno); ::close(fd); throw std::runtime_error("VM monitor is unavailable: " + error);
+    }
+    const std::string request = command + "\\n";
+    if (::send(fd, request.data(), request.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(request.size())) {
+        const std::string error = std::strerror(errno); ::close(fd); throw std::runtime_error("Cannot send monitor command: " + error);
+    }
+    char buffer[1024]{}; const auto count = ::recv(fd, buffer, sizeof(buffer) - 1, 0); ::close(fd);
+    if (count < 0) throw std::runtime_error(std::string("Monitor response failed: ") + std::strerror(errno));
+    return count ? std::string(buffer, static_cast<std::size_t>(count)) : "Command sent";
+}
+#endif
 void usage() {
     std::cout <<
         "Nexa real VM manager (Linux KVM/QEMU backend)\n"
@@ -162,6 +195,57 @@ int main(int argc, char** argv) {
                       << "\nDisk: " << config.diskImagePath << " (" << diskSizeGb << " GiB, qcow2)\n";
             return 0;
         }
+
+#if defined(__linux__)
+        if ((command == "start" || command == "status" || command == "pause" ||
+             command == "resume" || command == "shutdown" || command == "stop") &&
+            argc == 3 && validName(argv[2])) {
+            const std::string name = argv[2];
+            VmConfig config;
+            if (!readConfig(root / (name + ".nvm"), config)) throw std::runtime_error("VM config missing, invalid, or unsupported");
+            const auto monitor = monitorPath(root, name);
+            if (command == "start") {
+                std::error_code existsError;
+                if (fs::exists(monitor, existsError) || existsError) throw std::runtime_error("VM monitor socket already exists or cannot be inspected; check whether the VM is already running");
+                int ready[2];
+                if (::pipe(ready) != 0) throw std::runtime_error(std::string("Cannot create service pipe: ") + std::strerror(errno));
+                const pid_t service = ::fork();
+                if (service < 0) { ::close(ready[0]); ::close(ready[1]); throw std::runtime_error(std::string("Cannot start VM service: ") + std::strerror(errno)); }
+                if (service == 0) {
+                    ::close(ready[0]);
+                    if (::setsid() < 0) { const char msg[]="Cannot detach VM service"; (void)::write(ready[1], "0", 1); (void)::write(ready[1], msg, sizeof(msg)-1); _exit(1); }
+                    config.monitorSocketPath = monitor;
+                    config.serialLogPath = serialPath(root, name);
+                    auto backend = nexa::hypervisor::createLinuxKvmBackend();
+                    const auto started = backend ? backend->start(config) : nexa::hypervisor::OperationResult::failure("Linux KVM backend unavailable");
+                    if (!started.success) { (void)::write(ready[1], "0", 1); (void)::write(ready[1], started.message.data(), started.message.size()); _exit(1); }
+                    (void)::write(ready[1], "1", 1); ::close(ready[1]);
+                    const int nullfd = ::open("/dev/null", O_RDWR);
+                    if (nullfd >= 0) { (void)::dup2(nullfd, STDIN_FILENO); (void)::dup2(nullfd, STDOUT_FILENO); (void)::dup2(nullfd, STDERR_FILENO); if (nullfd > STDERR_FILENO) ::close(nullfd); }
+                    while (backend->state() == nexa::hypervisor::RuntimeState::Running ||
+                           backend->state() == nexa::hypervisor::RuntimeState::Paused ||
+                           backend->state() == nexa::hypervisor::RuntimeState::Stopping)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                    _exit(0);
+                }
+                ::close(ready[1]); char result = '0'; const auto got = ::read(ready[0], &result, 1);
+                char message[512]{}; const auto count = result == '0' ? ::read(ready[0], message, sizeof(message)-1) : 0;
+                ::close(ready[0]);
+                if (got != 1 || result != '1') throw std::runtime_error(count > 0 ? std::string(message, static_cast<std::size_t>(count)) : "VM service failed to start");
+                std::cout << "VM service started in background. Serial log: " << serialPath(root, name) << '\\n';
+                return 0;
+            }
+            const std::string monitorCommand = command == "status" ? "info status" :
+                command == "pause" ? "stop" : command == "resume" ? "cont" :
+                command == "shutdown" ? "system_powerdown" : "quit";
+            std::cout << sendMonitorCommand(monitor, monitorCommand) << '\\n';
+            return 0;
+        }
+#else
+        if ((command == "start" || command == "status" || command == "pause" ||
+             command == "resume" || command == "shutdown" || command == "stop") && argc == 3)
+            throw std::runtime_error("Background VM service and monitor controls are currently supported on Linux only");
+#endif
 
         if (command == "list") {
             if (!fs::exists(root, ec)) { std::cout << "No VMs configured.\n"; return 0; }
