@@ -62,15 +62,59 @@ int main() {
     assert(result.message.find("Boot image")!=std::string::npos);
     assert(backend->state()==RuntimeState::Stopped);
 
-    // A fake QEMU executable exercises fork/exec, pause, resume and reap paths
-    // without requiring a privileged KVM host or a real guest OS.
+    // The fake QEMU process implements a small HMP server and emits the
+    // standard QEMU PTY discovery message. This exercises the real Unix-socket
+    // monitor client and PTY metadata path without requiring /dev/kvm.
     const auto temp = std::filesystem::temp_directory_path() / "nexa-hypervisor-lifecycle";
+    std::filesystem::remove_all(temp);
     std::filesystem::create_directories(temp);
     const auto fakeQemu = temp / "fake-qemu";
     const auto fakeIso = temp / "boot.iso";
+    const auto monitor = temp / "qemu.monitor";
+    const auto ptyMetadata = temp / "serial.pty";
+    const auto qemuLog = temp / "qemu.stderr.log";
     { std::ofstream iso(fakeIso); iso << "test"; }
-    { std::ofstream script(fakeQemu);
-      script << "#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.1; done\n"; }
+    {
+        std::ofstream script(fakeQemu);
+        script << R"SH(#!/bin/sh
+exec python3 - "$@" <<'PYTHON'
+import os, pty, signal, socket, sys, time
+args = sys.argv[1:]
+monitor = None
+for index, argument in enumerate(args[:-1]):
+    if argument == "-monitor" and args[index + 1].startswith("unix:"):
+        monitor = args[index + 1][5:].split(",", 1)[0]
+master, slave = pty.openpty()
+pty_path = os.ttyname(slave)
+os.close(slave)
+server = None
+if monitor:
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(monitor)
+    os.chmod(monitor, 0o600)
+    server.listen(4)
+    server.settimeout(0.2)
+print("char device redirected to " + pty_path + " (label serial0)", file=sys.stderr, flush=True)
+if server:
+    running = True
+    while running:
+        try:
+            connection, _ = server.accept()
+        except socket.timeout:
+            continue
+        with connection:
+            connection.sendall(b"QEMU monitor ready\r\n(qemu) ")
+            command = connection.recv(4096).decode("utf-8", "replace").strip()
+            connection.sendall(("OK: " + command + "\r\n(qemu) ").encode())
+        if command == "quit":
+            running = False
+    server.close()
+else:
+    while True:
+        time.sleep(0.2)
+PYTHON
+)SH";
+    }
     std::filesystem::permissions(fakeQemu,
         std::filesystem::perms::owner_read | std::filesystem::perms::owner_write | std::filesystem::perms::owner_exec);
     ::setenv("NEXA_QEMU_SYSTEM", fakeQemu.c_str(), 1);
@@ -78,13 +122,24 @@ int main() {
     VmConfig live;
     live.name = "lifecycle-test";
     live.bootImagePath = fakeIso.string();
+    live.monitorSocketPath = monitor.string();
+    live.serialPtyPathFile = ptyMetadata.string();
+    live.qemuLogPath = qemuLog.string();
     auto launched = lifecycle->start(live);
     assert(launched.success);
     assert(lifecycle->state() == RuntimeState::Running);
+    assert(std::filesystem::exists(monitor));
+    std::ifstream ptyInput(ptyMetadata);
+    std::string ptyPath;
+    assert(std::getline(ptyInput, ptyPath));
+    assert(ptyPath.rfind("/dev/pts/", 0) == 0);
     assert(lifecycle->pause().success);
     assert(lifecycle->state() == RuntimeState::Paused);
     assert(lifecycle->resume().success);
     assert(lifecycle->state() == RuntimeState::Running);
+    const auto powerdown = lifecycle->requestShutdown();
+    assert(powerdown.success);
+    assert(powerdown.message.find("ACPI") != std::string::npos);
     assert(lifecycle->stop().success);
     assert(lifecycle->state() == RuntimeState::Stopped);
     ::unsetenv("NEXA_QEMU_SYSTEM");
