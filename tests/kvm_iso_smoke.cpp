@@ -28,7 +28,7 @@ bool monitorCommand(const std::string& path, const std::string& command, std::st
         return false;
     }
     char greeting[512]{};
-    (void)::recv(fd, greeting, sizeof(greeting) - 1, 0);
+    if (::recv(fd, greeting, sizeof(greeting) - 1, 0) <= 0) { ::close(fd); return false; }
     const std::string request = command + "\n";
     const auto sent = ::send(fd, request.data(), request.size(), MSG_NOSIGNAL);
     if (sent != static_cast<ssize_t>(request.size())) { ::close(fd); return false; }
@@ -81,19 +81,39 @@ int main() {
         if (monitorCommand(monitor, "info status", status)) { monitorReady = true; break; }
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
-    const bool running = monitorReady && status.find("running") != std::string::npos;
+    bool lifecyclePassed = monitorReady && status.find("running") != std::string::npos;
+    std::string pausedStatus, resumedStatus;
+    if (lifecyclePassed) {
+        const auto paused = backend->pause();
+        lifecyclePassed = paused.success && backend->state() == nexa::hypervisor::RuntimeState::Paused;
+        lifecyclePassed = lifecyclePassed && monitorCommand(monitor, "info status", pausedStatus) &&
+                          pausedStatus.find("paused") != std::string::npos;
+    }
+    if (lifecyclePassed) {
+        const auto resumed = backend->resume();
+        lifecyclePassed = resumed.success && backend->state() == nexa::hypervisor::RuntimeState::Running;
+        lifecyclePassed = lifecyclePassed && monitorCommand(monitor, "info status", resumedStatus) &&
+                          resumedStatus.find("running") != std::string::npos;
+    }
+    if (lifecyclePassed) {
+        const auto powerdown = backend->requestShutdown();
+        lifecyclePassed = powerdown.success &&
+                          powerdown.message.find("ACPI") != std::string::npos;
+    }
     const auto stopResult = backend->stop();
     (void)::unlink(monitor.c_str());
-    if (!running) {
-        std::cerr << "QEMU monitor did not report a running VM. Response: " << status << '\n';
+    if (!lifecyclePassed) {
+        std::cerr << "Real QEMU/KVM ISO lifecycle verification failed. Initial response: " << status
+                  << "\nPaused response: " << pausedStatus
+                  << "\nResumed response: " << resumedStatus << '\n';
         return 1;
     }
     if (!stopResult.success) {
         std::cerr << "QEMU cleanup failed: " << stopResult.message << '\n';
         return 1;
     }
-    std::cout << "QEMU/KVM accepted the Ubuntu ISO and HMP reports VM status running.\n"
-              << "This confirms hypervisor/ISO launch only; it does not prove Ubuntu installer or guest userspace boot.\n";
+    std::cout << "Real QEMU/KVM ISO lifecycle passed: start, pause, resume, guest ACPI powerdown request, and stop.\n"
+              << "This confirms hypervisor/ISO lifecycle only; it does not prove Ubuntu installer or guest userspace boot.\n";
     return 0;
 }
 #else
