@@ -44,7 +44,9 @@ has not yet been verified on a KVM-capable host in this project.
 - Linux storage commands are serialized against the VM supervisor using
   the per-VM advisory lock. Resize/snapshot/restore/flatten reject an active VM;
   config reads reject symlinks and config updates use a private, fsynced temporary
-  file followed by atomic rename.
+  file followed by atomic rename. The advisory lock descriptor is inherited by
+  QEMU, so an unexpectedly terminated supervisor cannot release the disk lock
+  while its guest process is still alive.
 - `nexa-vm resize NAME SIZE_GB` is grow-only. It records a flattened
   `pre-resize-*.qcow2` recovery snapshot before asking `qemu-img resize` to
   expand the active image. Guest partition/filesystem growth remains an in-guest
