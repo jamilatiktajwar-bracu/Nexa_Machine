@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <csignal>
+#include <fcntl.h>
 #include <filesystem>
 #include <iostream>
 #include <string>
