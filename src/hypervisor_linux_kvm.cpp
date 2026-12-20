@@ -21,6 +21,7 @@
 namespace nexa::hypervisor {
 namespace {
 std::string findQemu() {
+    if (const char* configured = std::getenv("NEXA_QEMU_SYSTEM"); configured && *configured && ::access(configured, X_OK) == 0) return configured;
     for (const char* candidate : {"/usr/bin/qemu-system-x86_64", "/usr/local/bin/qemu-system-x86_64"}) {
         if (::access(candidate, X_OK) == 0) return candidate;
     }
@@ -128,7 +129,9 @@ public:
         if (!validConfig(c,error)) return OperationResult::failure(error);
         const auto qemu=findQemu();
         if (qemu.empty()) return OperationResult::failure("QEMU is missing; install qemu-system-x86");
+#if !defined(NEXA_HYPERVISOR_TESTING)
         if (::access("/dev/kvm", R_OK|W_OK)!=0) return OperationResult::failure("KVM unavailable or permission denied (/dev/kvm); refusing software-emulation fallback");
+#endif
         std::vector<std::string> args{qemu,"-enable-kvm","-machine","q35,accel=kvm","-cpu","host",
             "-smp",std::to_string(c.vcpuCount),"-m",std::to_string(c.memoryBytes/(1024*1024))+"M",
             "-name",c.name,"-display","none"};
