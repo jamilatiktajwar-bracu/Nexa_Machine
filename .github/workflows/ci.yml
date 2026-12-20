@@ -12,6 +12,15 @@ on:
         required: false
         type: boolean
         default: false
+      run_kvm_iso_smoke:
+        description: 'Run the opt-in Ubuntu ISO launch smoke test on a runner with /dev/kvm'
+        required: false
+        type: boolean
+        default: false
+      ubuntu_iso_url:
+        description: 'Direct download URL for an Ubuntu Server ISO (required when the KVM smoke test is enabled)'
+        required: false
+        type: string
 concurrency:
   group: nexa-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -724,4 +733,40 @@ jobs:
           path: artifacts/ios
       - name: Verify signed artifact checksums and archive structure
         run: python3 .github/scripts/verify-signed-artifacts.py
-
+  kvm-ubuntu-iso-smoke:
+    name: Real QEMU/KVM Ubuntu ISO launch smoke
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_kvm_iso_smoke }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install QEMU and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ libssl-dev qemu-system-x86 qemu-utils
+      - name: Verify hardware KVM access
+        run: |
+          set -euo pipefail
+          if [ ! -c /dev/kvm ]; then
+            echo "This runner does not expose /dev/kvm; use a KVM-enabled Linux runner." >&2
+            exit 1
+          fi
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          qemu-system-x86_64 --version
+      - name: Download Ubuntu Server ISO
+        env:
+          NEXA_UBUNTU_ISO_URL: ${{ inputs.ubuntu_iso_url }}
+        run: |
+          set -euo pipefail
+          : "${NEXA_UBUNTU_ISO_URL:?Set the ubuntu_iso_url workflow input}"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/ubuntu-server.iso" "$NEXA_UBUNTU_ISO_URL"
+          test -s "$RUNNER_TEMP/ubuntu-server.iso"
+      - name: Build the real KVM smoke executable
+        run: |
+          cmake -S . -B build-kvm -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=OFF -DNEXA_BUILD_HOST_TOOLS=ON
+          cmake --build build-kvm --target nexa_kvm_iso_smoke_tests --parallel
+      - name: Launch the Ubuntu ISO through QEMU/KVM
+        env:
+          NEXA_UBUNTU_ISO: ${{ runner.temp }}/ubuntu-server.iso
+        run: ./build-kvm/nexa_kvm_iso_smoke_tests
