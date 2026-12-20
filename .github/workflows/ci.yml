@@ -21,6 +21,11 @@ on:
         description: 'Direct download URL for an Ubuntu Server ISO (required when the KVM smoke test is enabled)'
         required: false
         type: string
+      run_kvm_guest_boot:
+        description: 'Boot a real Ubuntu cloud guest on a runner with /dev/kvm and verify it through SSH'
+        required: false
+        type: boolean
+        default: false
 concurrency:
   group: nexa-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -770,3 +775,70 @@ jobs:
         env:
           NEXA_UBUNTU_ISO: ${{ runner.temp }}/ubuntu-server.iso
         run: ./build-kvm/nexa_kvm_iso_smoke_tests
+  kvm-ubuntu-guest-boot:
+    name: Real Ubuntu guest boot and health verification (KVM)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_kvm_guest_boot }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install QEMU, cloud-init seed tooling, and SSH client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ libssl-dev qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+      - name: Verify hardware KVM access
+        run: |
+          set -euo pipefail
+          if [ ! -c /dev/kvm ]; then
+            echo 'This runner does not expose /dev/kvm; the guest boot test cannot run.' >&2
+            exit 1
+          fi
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          qemu-system-x86_64 --version
+      - name: Download and verify official Ubuntu 24.04 cloud image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o SHA256SUMS https://cloud-images.ubuntu.com/noble/current/SHA256SUMS
+          curl --fail --location --retry 3 -o noble-server-cloudimg-amd64.img https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+          grep 'noble-server-cloudimg-amd64.img$' SHA256SUMS | sha256sum --check --status
+          qemu-img create -f qcow2 -F qcow2 -b "$RUNNER_TEMP/noble-server-cloudimg-amd64.img" "$RUNNER_TEMP/nexa-ubuntu-guest.qcow2"
+      - name: Create an isolated cloud-init identity and guest health marker
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/nexa-guest-key"
+          PUBKEY="$(cat "$RUNNER_TEMP/nexa-guest-key.pub")"
+          cat > "$RUNNER_TEMP/user-data" <<EOF
+          #cloud-config
+          users:
+            - default
+            - name: nexa-ci
+              groups: [sudo]
+              sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $PUBKEY
+          ssh_pwauth: false
+          disable_root: true
+          runcmd:
+            - [bash, -lc, "printf 'nexa-guest-boot-ok\\n' > /var/lib/nexa-guest-boot-ok"]
+          EOF
+          cat > "$RUNNER_TEMP/meta-data" <<'EOF'
+          instance-id: iid-nexa-kvm-ci
+          local-hostname: nexa-ubuntu-guest
+          EOF
+          cloud-localds "$RUNNER_TEMP/nexa-cloud-init.iso" "$RUNNER_TEMP/user-data" "$RUNNER_TEMP/meta-data"
+      - name: Build real KVM guest boot verifier
+        run: |
+          cmake -S . -B build-kvm-guest -DBUILD_TESTING=ON -DNEXA_BUILD_GUI=OFF -DNEXA_BUILD_HOST_TOOLS=ON
+          cmake --build build-kvm-guest --target nexa_kvm_guest_boot_tests --parallel
+      - name: Verify Ubuntu userspace boot, cloud-init, pause/resume and ACPI shutdown
+        env:
+          NEXA_UBUNTU_GUEST_DISK: ${{ runner.temp }}/nexa-ubuntu-guest.qcow2
+          NEXA_CLOUD_INIT_SEED: ${{ runner.temp }}/nexa-cloud-init.iso
+          NEXA_GUEST_SSH_KEY: ${{ runner.temp }}/nexa-guest-key
+          NEXA_GUEST_SSH_PORT: "2227"
+        run: ./build-kvm-guest/nexa_kvm_guest_boot_tests
