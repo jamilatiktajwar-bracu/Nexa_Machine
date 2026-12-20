@@ -127,7 +127,7 @@ std::string sendMonitorCommand(const std::string& path, const std::string& comma
     }
     char greeting[512]{};
     (void)::recv(fd, greeting, sizeof(greeting) - 1, 0); // consume the HMP greeting/prompt first
-    const std::string request = command + "\\n";
+    const std::string request = command + "\n";
     if (::send(fd, request.data(), request.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(request.size())) {
         const std::string error = std::strerror(errno); ::close(fd); throw std::runtime_error("Cannot send monitor command: " + error);
     }
@@ -234,13 +234,13 @@ int main(int argc, char** argv) {
                 char message[512]{}; const auto count = result == '0' ? ::read(ready[0], message, sizeof(message)-1) : 0;
                 ::close(ready[0]);
                 if (got != 1 || result != '1') throw std::runtime_error(count > 0 ? std::string(message, static_cast<std::size_t>(count)) : "VM service failed to start");
-                std::cout << "VM service started in background. Serial log: " << serialPath(root, name) << '\\n';
+                std::cout << "VM service started in background. Serial log: " << serialPath(root, name) << '\n';
                 return 0;
             }
             const std::string monitorCommand = command == "status" ? "info status" :
                 command == "pause" ? "stop" : command == "resume" ? "cont" :
                 command == "shutdown" ? "system_powerdown" : "quit";
-            std::cout << sendMonitorCommand(monitor, monitorCommand) << '\\n';
+            std::cout << sendMonitorCommand(monitor, monitorCommand) << '\n';
             return 0;
         }
 #else
