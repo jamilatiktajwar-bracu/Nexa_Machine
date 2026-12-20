@@ -84,6 +84,14 @@ int main() {
     { std::ofstream iso(fakeIso); iso << "test"; }
     { std::ofstream disk(fakeDisk); disk << "fake qcow2"; }
     { std::ofstream seed(fakeSeed); seed << "fake cloud-init seed"; }
+    VmConfig invalidDiskFormat;
+    invalidDiskFormat.name = "invalid-disk-format";
+    invalidDiskFormat.diskImagePath = fakeDisk.string();
+    invalidDiskFormat.diskImageFormat = "vdi";
+    auto invalidDiskFormatResult = createLinuxKvmBackend()->start(invalidDiskFormat);
+    assert(!invalidDiskFormatResult.success);
+    assert(invalidDiskFormatResult.message.find("qcow2 or raw") != std::string::npos);
+
     VmConfig missingSeed;
     missingSeed.name = "missing-seed";
     missingSeed.diskImagePath = fakeDisk.string();
@@ -143,6 +151,7 @@ PYTHON
     live.name = "lifecycle-test";
     live.bootImagePath = fakeIso.string();
     live.diskImagePath = fakeDisk.string();
+    live.diskImageFormat = "raw";
     live.cloudInitSeedPath = fakeSeed.string();
     live.sshHostForwardPort = 2222;
     live.monitorSocketPath = monitor.string();
@@ -156,6 +165,7 @@ PYTHON
     const std::string qemuArgs((std::istreambuf_iterator<char>(capturedArgs)), std::istreambuf_iterator<char>());
     assert(qemuArgs.find("hostfwd=tcp:127.0.0.1:2222-:22") != std::string::npos);
     assert(qemuArgs.find(fakeSeed.string()) != std::string::npos);
+    assert(qemuArgs.find("format=raw,if=virtio") != std::string::npos);
     std::ifstream ptyInput(ptyMetadata);
     std::string ptyPath;
     assert(std::getline(ptyInput, ptyPath));
