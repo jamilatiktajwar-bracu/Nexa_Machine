@@ -82,7 +82,7 @@ bool validConfig(const VmConfig& c, std::string& reason) {
     if (c.memoryBytes < minRam || c.memoryBytes > maxRam) { reason="RAM must be between 128 MiB and 1 TiB"; return false; }
     if (c.memoryBytes % (1024ULL * 1024ULL) != 0) { reason="RAM size must be a whole number of MiB"; return false; }
     if (c.monitorSocketPath.size() >= sizeof(sockaddr_un::sun_path)) { reason="QEMU monitor socket path is too long"; return false; }
-    if (c.monitorSocketPath.find_first_of("\\r\\n") != std::string::npos ||
+    if (c.monitorSocketPath.find_first_of("\r\n") != std::string::npos ||
         c.serialLogPath.find_first_of("\\r\\n") != std::string::npos ||
         c.serialPtyPathFile.find_first_of("\\r\\n") != std::string::npos ||
         c.qemuLogPath.find_first_of("\\r\\n") != std::string::npos) {
@@ -194,7 +194,7 @@ public:
                 const auto markerPos = contents.find(marker);
                 if (markerPos != std::string::npos) {
                     const auto begin = markerPos + marker.size();
-                    const auto end = contents.find_first_of(" \\r\\n", begin);
+                    const auto end = contents.find_first_of(" \r\n", begin);
                     if (end != std::string::npos) ptyPath = contents.substr(begin, end - begin);
                     else ptyPath = contents.substr(begin);
                     break;
@@ -219,7 +219,7 @@ public:
                     (void)stop();
                     return OperationResult::failure("Could not persist the QEMU serial PTY path");
                 }
-                out << ptyPath << '\\n';
+                out << ptyPath << '\n';
                 if (!out) {
                     (void)stop();
                     return OperationResult::failure("Could not write the QEMU serial PTY path");
@@ -305,7 +305,8 @@ public:
         return OperationResult::ok("QEMU force-stopped after timeout");
     }
 private:
-    std::string monitorPath_;\n    mutable pid_t pid_{-1};
+    std::string monitorPath_;
+    mutable pid_t pid_{-1};
     mutable RuntimeState state_{RuntimeState::Stopped};
 };
 OperationResult createVirtualDiskImage(const std::string& path, std::uint64_t sizeBytes, const std::string& format) {
