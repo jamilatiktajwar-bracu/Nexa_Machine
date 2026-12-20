@@ -447,11 +447,7 @@ OperationResult createVirtualDiskImage(const std::string& path, std::uint64_t si
     std::string absolute, error;
     if (!resolveDiskPath(path, false, absolute, error)) return OperationResult::failure(error);
     const auto execution = runQemuImg({"create", "-f", format, absolute, std::to_string(sizeBytes) + "B"}, false);
-    if (!execution.success) {
-        std::error_code cleanup;
-        std::filesystem::remove(absolute, cleanup);
-        return qemuImgFailure("Virtual disk creation failed", execution);
-    }
+    if (!execution.success) return qemuImgFailure("Virtual disk creation failed (inspect any partial output before retrying)", execution);
     return OperationResult::ok("Virtual disk image created");
 }
 
@@ -479,11 +475,7 @@ OperationResult createVirtualDiskOverlay(const std::string& backingPath, const s
     if (backing == output) return OperationResult::failure("Overlay and backing image paths must differ");
     const auto execution = runQemuImg({"create", "-f", "qcow2", "-F", backingFormat,
                                        "-b", backing, output}, false);
-    if (!execution.success) {
-        std::error_code cleanup;
-        std::filesystem::remove(output, cleanup);
-        return qemuImgFailure("QCOW2 overlay creation failed", execution);
-    }
+    if (!execution.success) return qemuImgFailure("QCOW2 overlay creation failed (inspect any partial output before retrying)", execution);
     return OperationResult::ok("Writable QCOW2 overlay created with an immutable backing relationship");
 }
 
@@ -496,11 +488,7 @@ OperationResult flattenVirtualDiskImage(const std::string& sourcePath, const std
     if (!resolveDiskPath(destinationPath, false, destination, error)) return OperationResult::failure("Invalid destination path: " + error);
     if (source == destination) return OperationResult::failure("Flatten source and destination paths must differ");
     const auto execution = runQemuImg({"convert", "-f", sourceFormat, "-O", "qcow2", source, destination}, false);
-    if (!execution.success) {
-        std::error_code cleanup;
-        std::filesystem::remove(destination, cleanup);
-        return qemuImgFailure("Disk flatten/convert failed", execution);
-    }
+    if (!execution.success) return qemuImgFailure("Disk flatten/convert failed (inspect any partial output before retrying)", execution);
     return OperationResult::ok("Standalone QCOW2 image created; source backing chain was not modified");
 }
 
