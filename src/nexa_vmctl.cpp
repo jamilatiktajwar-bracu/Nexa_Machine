@@ -14,6 +14,7 @@
 #include <vector>
 #include <chrono>
 #include <thread>
+#include <sstream>
 #if defined(__linux__)
 #include <cerrno>
 #include <cstring>
@@ -22,6 +23,10 @@
 #include <sys/time.h>
 #include <sys/un.h>
 #include <sys/types.h>
+#include <sys/stat.h>
+#include <sys/file.h>
+#include <termios.h>
+#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -116,6 +121,178 @@ bool writeConfig(const fs::path& path, const VmConfig& config) {
 #if defined(__linux__)
 std::string monitorPath(const fs::path& root, const std::string& name) { return (root / (name + ".monitor")).string(); }
 std::string serialPath(const fs::path& root, const std::string& name) { return (root / (name + ".serial.log")).string(); }
+std::string serialPtyPathFile(const fs::path& root, const std::string& name) { return (root / (name + ".serial.pty")).string(); }
+std::string qemuLogPath(const fs::path& root, const std::string& name) { return (root / (name + ".qemu.log")).string(); }
+std::string serviceIdentityPath(const fs::path& root, const std::string& name) { return (root / (name + ".service")).string(); }
+std::string serviceLockPath(const fs::path& root, const std::string& name) { return (root / (name + ".service.lock")).string(); }
+
+bool readProcessStartTicks(pid_t pid, std::uint64_t& ticks) {
+    std::ifstream input("/proc/" + std::to_string(pid) + "/stat");
+    std::string line;
+    if (!std::getline(input, line)) return false;
+    const auto close = line.rfind(')');
+    if (close == std::string::npos || close + 2 >= line.size()) return false;
+    std::istringstream fields(line.substr(close + 2));
+    std::string token;
+    for (int field = 3; field <= 22; ++field) {
+        if (!(fields >> token)) return false;
+        if (field == 22) {
+            const auto parsed = std::from_chars(token.data(), token.data() + token.size(), ticks);
+            return parsed.ec == std::errc{} && parsed.ptr == token.data() + token.size();
+        }
+    }
+    return false;
+}
+
+bool processHasUid(pid_t pid, uid_t expected) {
+    std::ifstream input("/proc/" + std::to_string(pid) + "/status");
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.rfind("Uid:", 0) == 0) {
+            std::istringstream values(line.substr(4));
+            unsigned long realUid = 0;
+            return static_cast<bool>(values >> realUid) && realUid == static_cast<unsigned long>(expected);
+        }
+    }
+    return false;
+}
+
+bool processHasServiceArguments(pid_t pid, const std::string& name) {
+    std::ifstream input("/proc/" + std::to_string(pid) + "/cmdline", std::ios::binary);
+    if (!input) return false;
+    std::string raw((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    std::vector<std::string> args;
+    std::size_t begin = 0;
+    while (begin < raw.size()) {
+        const auto end = raw.find('\0', begin);
+        args.push_back(raw.substr(begin, end == std::string::npos ? std::string::npos : end - begin));
+        if (end == std::string::npos) break;
+        begin = end + 1;
+    }
+    for (std::size_t i = 0; i + 1 < args.size(); ++i)
+        if (args[i] == "start" && args[i + 1] == name) return true;
+    return false;
+}
+
+bool serviceIdentityMatches(const fs::path& root, const std::string& name) {
+    std::ifstream input(serviceIdentityPath(root, name));
+    if (!input) return false;
+    std::uint64_t pidValue = 0, expectedTicks = 0, uidValue = 0;
+    unsigned version = 0;
+    std::string key, value, storedName;
+    while (std::getline(input, key, '=')) {
+        if (!std::getline(input, value)) return false;
+        if (value.find('\n') != std::string::npos) return false;
+        if (key == "version") {
+            std::uint64_t parsed{}; if (!parseUnsigned(value, parsed)) return false; version = static_cast<unsigned>(parsed);
+        } else if (key == "pid") { if (!parseUnsigned(value, pidValue)) return false; }
+        else if (key == "start_ticks") { if (!parseUnsigned(value, expectedTicks)) return false; }
+        else if (key == "uid") { if (!parseUnsigned(value, uidValue)) return false; }
+        else if (key == "name") storedName = value;
+        else return false;
+    }
+    if (version != 1 || pidValue <= 1 || pidValue > static_cast<std::uint64_t>(std::numeric_limits<pid_t>::max()) ||
+        uidValue != static_cast<std::uint64_t>(::getuid()) || storedName != name) return false;
+    const auto pid = static_cast<pid_t>(pidValue);
+    std::uint64_t actualTicks = 0;
+    return readProcessStartTicks(pid, actualTicks) && actualTicks == expectedTicks &&
+           processHasUid(pid, static_cast<uid_t>(uidValue)) && processHasServiceArguments(pid, name);
+}
+
+bool writeServiceIdentity(const fs::path& root, const std::string& name) {
+    std::uint64_t ticks = 0;
+    if (!readProcessStartTicks(::getpid(), ticks)) return false;
+    const auto path = serviceIdentityPath(root, name);
+    const auto temporary = path + ".tmp";
+    const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    const std::string record = "version=1\npid=" + std::to_string(::getpid()) +
+        "\nstart_ticks=" + std::to_string(ticks) + "\nuid=" + std::to_string(::getuid()) +
+        "\nname=" + name + "\n";
+    const auto written = ::write(fd, record.data(), record.size());
+    const bool okay = written == static_cast<ssize_t>(record.size()) && ::fsync(fd) == 0;
+    ::close(fd);
+    if (!okay) { (void)::unlink(temporary.c_str()); return false; }
+    if (::rename(temporary.c_str(), path.c_str()) != 0) { (void)::unlink(temporary.c_str()); return false; }
+    return true;
+}
+
+bool recoverStaleMonitorSocket(const std::string& path) {
+    struct stat before{};
+    if (::lstat(path.c_str(), &before) != 0) return errno == ENOENT;
+    if (!S_ISSOCK(before.st_mode) || before.st_uid != ::getuid())
+        throw std::runtime_error("Refusing to remove a non-socket or foreign-owned monitor path");
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) throw std::runtime_error(std::string("Cannot inspect monitor socket: ") + std::strerror(errno));
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (path.size() >= sizeof(address.sun_path)) { ::close(fd); throw std::runtime_error("Monitor socket path is too long"); }
+    std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
+    const int connected = ::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+    const int connectError = errno;
+    ::close(fd);
+    if (connected == 0) throw std::runtime_error("VM monitor is active; refusing to replace its socket");
+    if (connectError != ECONNREFUSED && connectError != ENOENT)
+        throw std::runtime_error(std::string("Cannot safely classify existing monitor socket: ") + std::strerror(connectError));
+    struct stat after{};
+    if (::lstat(path.c_str(), &after) != 0) return errno == ENOENT;
+    if (after.st_dev != before.st_dev || after.st_ino != before.st_ino || !S_ISSOCK(after.st_mode) || after.st_uid != ::getuid())
+        throw std::runtime_error("Monitor socket changed during stale-path recovery; refusing to unlink it");
+    if (::unlink(path.c_str()) != 0) throw std::runtime_error(std::string("Cannot remove stale monitor socket: ") + std::strerror(errno));
+    return true;
+}
+
+int runSerialConsole(const fs::path& root, const std::string& name) {
+    std::ifstream metadata(serialPtyPathFile(root, name));
+    std::string path;
+    if (!std::getline(metadata, path) || path.rfind("/dev/pts/", 0) != 0)
+        throw std::runtime_error("Serial PTY is unavailable; start the VM first");
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0 || !S_ISCHR(st.st_mode))
+        throw std::runtime_error("The stored serial PTY is no longer a valid character device");
+    const int serial = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (serial < 0) throw std::runtime_error(std::string("Cannot open serial PTY: ") + std::strerror(errno));
+    termios saved{};
+    const bool hasTerminal = ::isatty(STDIN_FILENO) && ::tcgetattr(STDIN_FILENO, &saved) == 0;
+    if (hasTerminal) {
+        termios raw = saved;
+        ::cfmakeraw(&raw);
+        (void)::tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+    }
+    std::cout << "Connected to " << path << ". Press Ctrl+] to disconnect.\n";
+    pollfd descriptors[2]{{STDIN_FILENO, POLLIN, 0}, {serial, POLLIN, 0}};
+    bool done = false;
+    while (!done) {
+        const int ready = ::poll(descriptors, 2, 250);
+        if (ready < 0) { if (errno == EINTR) continue; break; }
+        if (ready == 0) continue;
+        if (descriptors[0].revents & POLLIN) {
+            char buffer[512];
+            const auto count = ::read(STDIN_FILENO, buffer, sizeof(buffer));
+            if (count <= 0) break;
+            std::string outgoing(buffer, static_cast<std::size_t>(count));
+            const auto escape = outgoing.find(static_cast<char>(0x1d));
+            if (escape != std::string::npos) { outgoing.resize(escape); done = true; }
+            std::size_t offset = 0;
+            while (offset < outgoing.size()) {
+                const auto sent = ::write(serial, outgoing.data() + offset, outgoing.size() - offset);
+                if (sent < 0) { if (errno == EINTR) continue; done = true; break; }
+                offset += static_cast<std::size_t>(sent);
+            }
+        }
+        if (descriptors[1].revents & POLLIN) {
+            char buffer[1024];
+            const auto count = ::read(serial, buffer, sizeof(buffer));
+            if (count <= 0) { done = true; }
+            else (void)::write(STDOUT_FILENO, buffer, static_cast<std::size_t>(count));
+        }
+        if (descriptors[1].revents & (POLLHUP | POLLERR | POLLNVAL)) done = true;
+    }
+    if (hasTerminal) (void)::tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+    ::close(serial);
+    std::cout << "\nDisconnected from serial console.\n";
+    return 0;
+}
 std::string sendMonitorCommand(const std::string& path, const std::string& command) {
     if (path.size() >= sizeof(sockaddr_un::sun_path)) throw std::runtime_error("Monitor socket path is too long");
     const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -147,6 +324,7 @@ void usage() {
         "  nexa-vm start NAME\n"
         "  nexa-vm status NAME | pause NAME | resume NAME | shutdown NAME | stop NAME\n"
         "  nexa-vm run NAME   (foreground interactive monitor session)\n"
+        "  nexa-vm console NAME   (interactive PTY serial terminal; Ctrl+] exits)\n"
         "Environment: NEXA_VM_HOME overrides the VM data directory.\n";
 }
 }
