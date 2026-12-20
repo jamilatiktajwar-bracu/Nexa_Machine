@@ -829,7 +829,7 @@ jobs:
           ssh_pwauth: false
           disable_root: true
           runcmd:
-            - [bash, -lc, "printf 'nexa-guest-boot-ok\\n' > /var/lib/nexa-guest-boot-ok"]
+            - [touch, /var/lib/nexa-guest-boot-ok]
           EOF
           cat > "$RUNNER_TEMP/meta-data" <<'EOF'
           instance-id: iid-nexa-kvm-ci
