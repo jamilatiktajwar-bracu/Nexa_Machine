@@ -329,8 +329,9 @@ fs::path uniqueManagedDiskPath(const fs::path& directory, const std::string& pre
         const auto suffix = std::to_string(stamp) + "-" + std::to_string(::getpid()) + "-" + std::to_string(attempt);
         const auto candidate = directory / (prefix + "-" + suffix + ".qcow2");
         struct stat st{};
-        if (::lstat(candidate.c_str(), &st) != 0 && errno == ENOENT) return candidate;
-        if (errno != 0 && errno != EEXIST) break;
+        if (::lstat(candidate.c_str(), &st) == 0) continue;
+        if (errno == ENOENT) return candidate;
+        break;
     }
     throw std::runtime_error("Cannot allocate a unique managed disk image path");
 }
