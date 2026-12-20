@@ -58,7 +58,13 @@ OperationResult monitorCommand(const std::string& path, const char* command) {
         return OperationResult::failure(message);
     }
     char greeting[512]{};
-    (void)::recv(fd, greeting, sizeof(greeting) - 1, 0); // consume the HMP greeting/prompt first
+    const auto greetingBytes = ::recv(fd, greeting, sizeof(greeting) - 1, 0);
+    if (greetingBytes <= 0) {
+        const std::string message = std::string("QEMU monitor greeting failed: ") +
+            (greetingBytes == 0 ? "connection closed" : std::strerror(errno));
+        ::close(fd);
+        return OperationResult::failure(message);
+    }
     std::string request(command);
     request.push_back('\n');
     const auto sent = ::send(fd, request.data(), request.size(), MSG_NOSIGNAL);
@@ -70,9 +76,11 @@ OperationResult monitorCommand(const std::string& path, const char* command) {
     char response[512]{};
     const auto received = ::recv(fd, response, sizeof(response) - 1, 0);
     ::close(fd);
-    if (received < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
-        return OperationResult::failure(std::string("QEMU monitor response failed: ") + std::strerror(errno));
-    return OperationResult::ok(received > 0 ? std::string(response, static_cast<std::size_t>(received)) : "QEMU monitor command sent");
+    if (received <= 0) {
+        const std::string detail = received == 0 ? "connection closed without a reply" : std::strerror(errno);
+        return OperationResult::failure("QEMU monitor response failed: " + detail);
+    }
+    return OperationResult::ok(std::string(response, static_cast<std::size_t>(received)));
 }
 bool validConfig(const VmConfig& c, std::string& reason) {
     if (c.name.empty()) { reason="VM name must not be empty"; return false; }
