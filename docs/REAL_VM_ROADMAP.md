@@ -36,6 +36,10 @@ has not yet been verified on a KVM-capable host in this project.
   a sparse QCOW2 disk with `qemu-img`, then saves the VM definition. It refuses
   existing disk paths and attempts to remove the newly created disk if config
   persistence fails.
+- The backend can attach a NoCloud cloud-init seed ISO to a disk-booted
+  guest and expose guest SSH through a loopback-only host-forwarded TCP port.
+  Disk boot explicitly uses QEMU boot order `c`; guest SSH forwarding is disabled
+  unless a host port is configured.
 
 ## M1 validation status
 
@@ -46,27 +50,41 @@ has not yet been verified on a KVM-capable host in this project.
   `workflow_dispatch` job can launch a supplied Ubuntu Server ISO using the
   production QEMU/KVM backend, query real HMP status, pause, verify paused status,
   resume, verify running status, request guest ACPI powerdown, and stop QEMU.
-- That smoke test proves real QEMU/KVM monitor lifecycle and ISO attachment only.
-  It does **not** prove the Ubuntu installer, kernel, initramfs, or guest
-  userspace booted successfully. A guest-serial boot marker or equivalent
-  in-guest health probe on a KVM-enabled Linux host is still required.
+  This is an ISO/hypervisor lifecycle test only; it does not prove guest boot.
+- An opt-in `nexa_kvm_guest_boot_tests` executable boots an actual Ubuntu 24.04
+  cloud disk with a generated NoCloud seed. It waits for SSH, checks
+  `/etc/os-release` identifies Ubuntu, waits for `cloud-init status --wait`,
+  verifies a cloud-init-created guest boot marker, checks the guest again after
+  QEMU pause/resume, requests ACPI powerdown, and requires QEMU to exit cleanly.
+- GitHub Actions exposes this as a separate manual input
+  `run_kvm_guest_boot=true`. The workflow verifies the official cloud image
+  checksum, creates an ephemeral SSH key, and defaults to the GitHub
+  `ubuntu-24.04` runner. A self-hosted KVM runner can be selected with
+  `kvm_runner_labels=["self-hosted","linux","kvm"]`.
+- The real Ubuntu guest boot test is implemented but is **not yet executed**.
+  It is only verified after the opt-in job completes successfully on a runner
+  with accessible `/dev/kvm`. The ISO test and cloud-image guest boot test are
+  distinct: the cloud image verifies actual Ubuntu userspace boot.
 - Snapshots and Windows/macOS hypervisor backends are not implemented.
 
 ## Next milestones
 
 ### M1 completion
-- Verify the latest CI run for the fake-QEMU and service tests.
-- Run the opt-in KVM ISO smoke on a runner that exposes `/dev/kvm`.
-- Add a guest boot probe (serial console / Ubuntu installer marker or guest agent)
-  and capture evidence before calling Ubuntu boot verified.
-- Run real QEMU HMP end-to-end pause/resume/shutdown tests on a KVM host.
+- Verify the current PR CI run for the fake-QEMU, monitor, PTY, and service tests.
+- Run `run_kvm_iso_smoke=true` for the Ubuntu Server ISO lifecycle, when needed.
+- Run `run_kvm_guest_boot=true` on a KVM-enabled Linux runner and retain the
+  workflow result and QEMU diagnostics as Ubuntu userspace boot evidence.
+- For a registered self-hosted machine, pass
+  `kvm_runner_labels=["self-hosted","linux","kvm"]`.
+- Add an ISO-specific guest-console or installer completion marker if the
+  requirement is to prove boot from the exact Server ISO rather than from the
+  separately tested Ubuntu cloud disk.
 
 ## M2 — Configuration and manager
 - Harden versioned `.nvm` config persistence with durable atomic saves and
   stronger path/symlink protections.
-- Add authenticated monitor access, stale-socket recovery, durable service identity,
-  and monitor command integration tests. Current service control relies on a local
-  Unix socket and does not yet persist a PID identity file.
+- Further restrict monitor control to verified local peers and formalize the
+  service identity and lock files as a versioned state format.
 
 ### M3 — Storage and virtual hardware
 - VirtIO disk/network configuration, sparse image formats, resize/backing chains.
