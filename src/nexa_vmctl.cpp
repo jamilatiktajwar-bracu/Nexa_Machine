@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cstdlib>
+#include <cstdio>
 #include <stdexcept>
 #include <cstdint>
 #include <filesystem>
@@ -335,6 +336,7 @@ void usage() {
 }
 }
 
+#ifndef NEXA_VMCTL_NO_MAIN
 int main(int argc, char** argv) {
     try {
         if (argc < 2) { usage(); return 2; }
@@ -583,3 +585,5 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+
+#endif // NEXA_VMCTL_NO_MAIN
