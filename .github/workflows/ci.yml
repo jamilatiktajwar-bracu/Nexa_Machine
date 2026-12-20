@@ -26,6 +26,11 @@ on:
         required: false
         type: boolean
         default: false
+      kvm_runner_labels:
+        description: 'JSON runner labels for KVM jobs, e.g. ["self-hosted","linux","kvm"]'
+        required: false
+        type: string
+        default: '["ubuntu-24.04"]'
 concurrency:
   group: nexa-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -741,7 +746,7 @@ jobs:
   kvm-ubuntu-iso-smoke:
     name: Real QEMU/KVM Ubuntu ISO launch smoke
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_kvm_iso_smoke }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.kvm_runner_labels != '' && fromJSON(inputs.kvm_runner_labels) || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -778,7 +783,7 @@ jobs:
   kvm-ubuntu-guest-boot:
     name: Real Ubuntu guest boot and health verification (KVM)
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_kvm_guest_boot }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.kvm_runner_labels != '' && fromJSON(inputs.kvm_runner_labels) || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
