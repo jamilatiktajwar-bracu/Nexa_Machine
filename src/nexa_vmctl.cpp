@@ -61,7 +61,19 @@ bool parseUnsigned(std::string_view text, std::uint64_t& value) {
     return result.ec == std::errc{} && result.ptr == text.data() + text.size();
 }
 
+bool ownedRegularFile(const fs::path& path) {
+#if defined(__linux__)
+    struct stat st{};
+    return ::lstat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == ::getuid();
+#else
+    std::error_code ec;
+    const auto status = fs::symlink_status(path, ec);
+    return !ec && fs::is_regular_file(status);
+#endif
+}
+
 bool readConfig(const fs::path& path, VmConfig& config) {
+    if (!ownedRegularFile(path)) return false;
     std::ifstream input(path);
     if (!input) return false;
     std::string line;
@@ -98,22 +110,54 @@ bool readConfig(const fs::path& path, VmConfig& config) {
 }
 
 bool writeConfig(const fs::path& path, const VmConfig& config) {
-    // Paths are stored one per line; reject line breaks to keep the format unambiguous.
     const auto safe = [](const std::string& value) {
         return value.find_first_of("\r\n") == std::string::npos;
     };
-    if (!safe(config.bootImagePath) || !safe(config.diskImagePath)) return false;
+    if (!safe(config.bootImagePath) || !safe(config.diskImagePath) ||
+        (config.diskImageFormat != "qcow2" && config.diskImageFormat != "raw")) return false;
+    std::ostringstream serialized;
+    serialized << "version=1\nname=" << config.name
+               << "\nvcpu=" << config.vcpuCount
+               << "\nmemory_bytes=" << config.memoryBytes
+               << "\nboot_iso=" << config.bootImagePath
+               << "\ndisk_image=" << config.diskImagePath
+               << "\ndisk_format=" << config.diskImageFormat
+               << "\ndisk_bytes=" << config.diskBytes << '\n';
+    const std::string contents = serialized.str();
+#if defined(__linux__)
+    struct stat existing{};
+    if (::lstat(path.c_str(), &existing) == 0) {
+        if (!S_ISREG(existing.st_mode) || existing.st_uid != ::getuid()) return false;
+    } else if (errno != ENOENT) {
+        return false;
+    }
+    const auto temporary = path.string() + ".tmp." + std::to_string(::getpid());
+    const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return false;
+    struct stat temporaryStat{};
+    bool okay = ::fstat(fd, &temporaryStat) == 0 && S_ISREG(temporaryStat.st_mode) &&
+                temporaryStat.st_uid == ::getuid();
+    std::size_t offset = 0;
+    while (okay && offset < contents.size()) {
+        const auto written = ::write(fd, contents.data() + offset, contents.size() - offset);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) { okay = false; break; }
+        offset += static_cast<std::size_t>(written);
+    }
+    if (okay) okay = ::fsync(fd) == 0;
+    const int closeResult = ::close(fd);
+    if (closeResult != 0) okay = false;
+    if (!okay) { (void)::unlink(temporary.c_str()); return false; }
+    if (::rename(temporary.c_str(), path.c_str()) != 0) { (void)::unlink(temporary.c_str()); return false; }
+    const int directoryFd = ::open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (directoryFd >= 0) { (void)::fsync(directoryFd); ::close(directoryFd); }
+    return true;
+#else
     const fs::path temporary = path.string() + ".tmp";
     {
         std::ofstream out(temporary, std::ios::out | std::ios::trunc);
         if (!out) return false;
-        out << "version=1\nname=" << config.name
-            << "\nvcpu=" << config.vcpuCount
-            << "\nmemory_bytes=" << config.memoryBytes
-            << "\nboot_iso=" << config.bootImagePath
-            << "\ndisk_image=" << config.diskImagePath
-            << "\ndisk_format=" << config.diskImageFormat
-            << "\ndisk_bytes=" << config.diskBytes << '\n';
+        out << contents;
         out.flush();
         if (!out) { out.close(); std::error_code ignored; fs::remove(temporary, ignored); return false; }
     }
@@ -121,8 +165,8 @@ bool writeConfig(const fs::path& path, const VmConfig& config) {
     fs::rename(temporary, path, ec);
     if (ec) { fs::remove(temporary, ec); return false; }
     return true;
+#endif
 }
-
 #if defined(__linux__)
 std::string monitorPath(const fs::path& root, const std::string& name) { return (root / (name + ".monitor")).string(); }
 std::string serialPath(const fs::path& root, const std::string& name) { return (root / (name + ".serial.log")).string(); }
