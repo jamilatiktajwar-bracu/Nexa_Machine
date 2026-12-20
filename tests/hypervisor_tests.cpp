@@ -1,6 +1,12 @@
 #include "nexa/hypervisor.hpp"
 #include <cassert>
 #include <iostream>
+#include <filesystem>
+#include <fstream>
+#if defined(__linux__)
+#include <cstdlib>
+#include <unistd.h>
+#endif
 
 int main() {
     using namespace nexa::hypervisor;
@@ -55,6 +61,35 @@ int main() {
     assert(!result.success);
     assert(result.message.find("Boot image")!=std::string::npos);
     assert(backend->state()==RuntimeState::Stopped);
-    std::cout<<"Hypervisor backend validation tests passed\n";
+
+    // A fake QEMU executable exercises fork/exec, pause, resume and reap paths
+    // without requiring a privileged KVM host or a real guest OS.
+    const auto temp = std::filesystem::temp_directory_path() / "nexa-hypervisor-lifecycle";
+    std::filesystem::create_directories(temp);
+    const auto fakeQemu = temp / "fake-qemu";
+    const auto fakeIso = temp / "boot.iso";
+    { std::ofstream iso(fakeIso); iso << "test"; }
+    { std::ofstream script(fakeQemu);
+      script << "#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.1; done\n"; }
+    std::filesystem::permissions(fakeQemu,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write | std::filesystem::perms::owner_exec);
+    ::setenv("NEXA_QEMU_SYSTEM", fakeQemu.c_str(), 1);
+    auto lifecycle = createLinuxKvmBackend();
+    VmConfig live;
+    live.name = "lifecycle-test";
+    live.bootImagePath = fakeIso.string();
+    auto launched = lifecycle->start(live);
+    assert(launched.success);
+    assert(lifecycle->state() == RuntimeState::Running);
+    assert(lifecycle->pause().success);
+    assert(lifecycle->state() == RuntimeState::Paused);
+    assert(lifecycle->resume().success);
+    assert(lifecycle->state() == RuntimeState::Running);
+    assert(lifecycle->stop().success);
+    assert(lifecycle->state() == RuntimeState::Stopped);
+    ::unsetenv("NEXA_QEMU_SYSTEM");
+    std::error_code cleanup;
+    std::filesystem::remove_all(temp, cleanup);
+    std::cout<<"Hypervisor backend validation and lifecycle tests passed\n";
 #endif
 }
