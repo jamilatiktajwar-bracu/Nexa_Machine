@@ -9,6 +9,9 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/time.h>
 #include <filesystem>
 #include <thread>
 #include <chrono>
@@ -34,6 +37,37 @@ std::string findQemu() {
         pos = end + 1;
     }
     return {};
+}
+OperationResult monitorCommand(const std::string& path, const char* command) {
+    if (path.empty()) return OperationResult::failure("QEMU monitor socket is not configured");
+    if (path.size() >= sizeof(sockaddr_un::sun_path))
+        return OperationResult::failure("QEMU monitor socket path is too long");
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return OperationResult::failure(std::string("monitor socket: ") + std::strerror(errno));
+    timeval timeout{2, 0};
+    (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+        const std::string message = std::string("QEMU monitor connect failed: ") + std::strerror(errno);
+        ::close(fd);
+        return OperationResult::failure(message);
+    }
+    std::string request(command);
+    request.push_back('\\n');
+    const auto sent = ::send(fd, request.data(), request.size(), MSG_NOSIGNAL);
+    if (sent != static_cast<ssize_t>(request.size())) {
+        const std::string message = std::string("QEMU monitor command failed: ") + std::strerror(errno);
+        ::close(fd);
+        return OperationResult::failure(message);
+    }
+    char response[512]{};
+    const auto received = ::recv(fd, response, sizeof(response) - 1, 0);
+    ::close(fd);
+    if (received < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+        return OperationResult::failure(std::string("QEMU monitor response failed: ") + std::strerror(errno));
+    return OperationResult::ok(received > 0 ? std::string(response, static_cast<std::size_t>(received)) : "QEMU monitor command sent");
 }
 bool validConfig(const VmConfig& c, std::string& reason) {
     if (c.name.empty()) { reason="VM name must not be empty"; return false; }
@@ -93,7 +127,7 @@ public:
         if (::access("/dev/kvm", R_OK|W_OK)!=0) return OperationResult::failure("KVM unavailable or permission denied (/dev/kvm); refusing software-emulation fallback");
         std::vector<std::string> args{qemu,"-enable-kvm","-machine","q35,accel=kvm","-cpu","host",
             "-smp",std::to_string(c.vcpuCount),"-m",std::to_string(c.memoryBytes/(1024*1024))+"M",
-            "-name",c.name,"-display","none","-monitor","none"};
+            "-name",c.name,"-display","none"};\n        if (!c.monitorSocketPath.empty()) {\n            if (c.monitorSocketPath.size() >= sizeof(sockaddr_un::sun_path)) return OperationResult::failure("QEMU monitor socket path is too long");\n            args.insert(args.end(), {"-monitor", "unix:" + c.monitorSocketPath + ",server=on,wait=off"});\n        } else { args.insert(args.end(), {"-monitor", "none"}); }\n        if (!c.serialLogPath.empty()) args.insert(args.end(), {"-serial", "file:" + c.serialLogPath});\n        else args.insert(args.end(), {"-serial", "none"});
         if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
         if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=qcow2,if=virtio"}); }
         args.insert(args.end(),{"-nic","user,model=virtio-net-pci"});
@@ -117,7 +151,7 @@ public:
         const ssize_t n=::read(pipefd[0],&execErr,sizeof(execErr));
         ::close(pipefd[0]);
         if (n>0) { ::waitpid(child,nullptr,0);return OperationResult::failure(std::string("QEMU exec failed: ")+std::strerror(execErr)); }
-        pid_=child; state_=RuntimeState::Running;
+        pid_=child; monitorPath_=c.monitorSocketPath; state_=RuntimeState::Running;
         // Catch immediate QEMU startup failures (bad device arguments, missing
         // runtime libraries, etc.) instead of reporting a false running state.
         for (int attempt=0; attempt<4; ++attempt) {
@@ -138,9 +172,9 @@ public:
         }
         return OperationResult::ok("QEMU/KVM process launched; guest boot is asynchronous");
     }
-    OperationResult pause() override { if(state()!=RuntimeState::Running||pid_<=0)return OperationResult::failure("VM is not running"); if(::kill(pid_,SIGSTOP)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Paused;return OperationResult::ok("VM paused"); }
-    OperationResult resume() override { if(state()!=RuntimeState::Paused||pid_<=0)return OperationResult::failure("VM is not paused");if(::kill(pid_,SIGCONT)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Running;return OperationResult::ok("VM resumed");}
-    OperationResult requestShutdown() override { if(pid_<=0||state()==RuntimeState::Stopped)return OperationResult::failure("VM is not running");if(state()==RuntimeState::Paused)(void)::kill(pid_,SIGCONT);if(::kill(pid_,SIGTERM)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Stopping;return OperationResult::ok("QEMU termination requested; this is not guest ACPI shutdown");}
+    OperationResult pause() override { if(state()!=RuntimeState::Running||pid_<=0)return OperationResult::failure("VM is not running"); if(!monitorPath_.empty()){auto r=monitorCommand(monitorPath_,"stop");if(!r.success)return r;}else if(::kill(pid_,SIGSTOP)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Paused;return OperationResult::ok("VM paused"); }
+    OperationResult resume() override { if(state()!=RuntimeState::Paused||pid_<=0)return OperationResult::failure("VM is not paused");if(!monitorPath_.empty()){auto r=monitorCommand(monitorPath_,"cont");if(!r.success)return r;}else if(::kill(pid_,SIGCONT)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Running;return OperationResult::ok("VM resumed");}
+    OperationResult requestShutdown() override { if(pid_<=0||state()==RuntimeState::Stopped)return OperationResult::failure("VM is not running");if(!monitorPath_.empty()){auto r=monitorCommand(monitorPath_,"system_powerdown");if(!r.success)return r;state_=RuntimeState::Stopping;return OperationResult::ok("Guest ACPI powerdown requested through QEMU monitor");}if(state()==RuntimeState::Paused)(void)::kill(pid_,SIGCONT);if(::kill(pid_,SIGTERM)!=0)return OperationResult::failure(std::strerror(errno));state_=RuntimeState::Stopping;return OperationResult::ok("QEMU termination requested; this is not guest ACPI shutdown");}
     OperationResult stop() override {
         if (pid_ <= 0) {
             state_ = RuntimeState::Stopped;
@@ -190,7 +224,7 @@ public:
         return OperationResult::ok("QEMU force-stopped after timeout");
     }
 private:
-    mutable pid_t pid_{-1};
+    std::string monitorPath_;\n    mutable pid_t pid_{-1};
     mutable RuntimeState state_{RuntimeState::Stopped};
 };
 OperationResult createVirtualDiskImage(const std::string& path, std::uint64_t sizeBytes, const std::string& format) {
