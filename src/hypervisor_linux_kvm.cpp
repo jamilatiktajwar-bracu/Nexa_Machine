@@ -131,7 +131,13 @@ public:
         if (::access("/dev/kvm", R_OK|W_OK)!=0) return OperationResult::failure("KVM unavailable or permission denied (/dev/kvm); refusing software-emulation fallback");
         std::vector<std::string> args{qemu,"-enable-kvm","-machine","q35,accel=kvm","-cpu","host",
             "-smp",std::to_string(c.vcpuCount),"-m",std::to_string(c.memoryBytes/(1024*1024))+"M",
-            "-name",c.name,"-display","none"};\n        if (!c.monitorSocketPath.empty()) {\n            if (c.monitorSocketPath.size() >= sizeof(sockaddr_un::sun_path)) return OperationResult::failure("QEMU monitor socket path is too long");\n            args.insert(args.end(), {"-monitor", "unix:" + c.monitorSocketPath + ",server=on,wait=off"});\n        } else { args.insert(args.end(), {"-monitor", "none"}); }\n        if (!c.serialLogPath.empty()) args.insert(args.end(), {"-serial", "file:" + c.serialLogPath});\n        else args.insert(args.end(), {"-serial", "none"});
+            "-name",c.name,"-display","none"};
+        if (!c.monitorSocketPath.empty()) {
+            if (c.monitorSocketPath.size() >= sizeof(sockaddr_un::sun_path)) return OperationResult::failure("QEMU monitor socket path is too long");
+            args.insert(args.end(), {"-monitor", "unix:" + c.monitorSocketPath + ",server=on,wait=off"});
+        } else { args.insert(args.end(), {"-monitor", "none"}); }
+        if (!c.serialLogPath.empty()) args.insert(args.end(), {"-serial", "file:" + c.serialLogPath});
+        else args.insert(args.end(), {"-serial", "none"});
         if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
         if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=qcow2,if=virtio"}); }
         args.insert(args.end(),{"-nic","user,model=virtio-net-pci"});
