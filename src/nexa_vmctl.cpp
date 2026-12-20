@@ -125,6 +125,8 @@ std::string sendMonitorCommand(const std::string& path, const std::string& comma
     if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
         const std::string error = std::strerror(errno); ::close(fd); throw std::runtime_error("VM monitor is unavailable: " + error);
     }
+    char greeting[512]{};
+    (void)::recv(fd, greeting, sizeof(greeting) - 1, 0); // consume the HMP greeting/prompt first
     const std::string request = command + "\\n";
     if (::send(fd, request.data(), request.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(request.size())) {
         const std::string error = std::strerror(errno); ::close(fd); throw std::runtime_error("Cannot send monitor command: " + error);
