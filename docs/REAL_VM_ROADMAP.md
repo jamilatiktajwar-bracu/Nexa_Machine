@@ -22,11 +22,12 @@ has not yet been verified on a KVM-capable host in this project.
 - Foreground `run` mode also exposes an interactive monitor command prompt.
 - Process exit observation remains owned by the supervisor process; the monitor
   socket is used for control and is not itself a durable process identity.
-- Unit tests validate configuration failures, disk argument validation, and
-  non-Linux factory behavior. These are not guest boot or full process-lifecycle
-  integration tests.
+- Unit tests validate configuration and disk arguments, non-Linux factory behavior,
+  and Linux child-process launch/pause/resume/stop using an injected fake QEMU.
+  These tests do not prove guest boot or real QEMU monitor interoperability.
 - `nexa-vm` CLI supports persistent version-1 `.nvm` definitions, list/show/delete,
-  and foreground run.
+  foreground run, and Linux background service controls (`start`, `status`, `pause`,
+  `resume`, `shutdown`, `stop`).
 - `nexa-vm create NAME MEMORY_MB VCPUS ISO_PATH DISK_PATH DISK_SIZE_GB` provisions
   a sparse QCOW2 disk with `qemu-img`, then saves the VM definition. It refuses
   existing disk paths and attempts to remove the newly created disk if config
@@ -35,18 +36,17 @@ has not yet been verified on a KVM-capable host in this project.
 ## Next milestones
 
 ### M1 completion
-- Add configurable serial console/monitor socket and guest boot-state detection.
-- Add process lifecycle tests using a controllable test executable.
+- Add an interactive PTY serial console and guest boot-state detection.
+- Add automated QEMU monitor socket and detached-service lifecycle tests.
 - Run a real ISO smoke test on a KVM-enabled Linux host and publish evidence.
 - Better lifecycle integration tests and graceful guest ACPI shutdown.
 
 ### M2 — Configuration and manager
 - Harden versioned `.nvm` config persistence with durable atomic saves and
   stronger path/symlink protections.
-- Add daemonized start/status/pause/resume/stop; current run command is
-  foreground-only and stops QEMU when Enter is pressed.
-- Persist runtime identity safely and verify process identity before signaling;
-  never trust stale PID files blindly.
+- Add authenticated monitor access, stale-socket recovery, durable service identity,
+  and monitor command integration tests. Current service control relies on a local
+  Unix socket and does not yet persist a PID identity file.
 
 ### M3 — Storage and virtual hardware
 - VirtIO disk/network configuration, sparse image formats, resize/backing chains.
