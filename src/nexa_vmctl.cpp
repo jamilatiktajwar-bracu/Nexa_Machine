@@ -216,11 +216,22 @@ bool writeServiceIdentity(const fs::path& root, const std::string& name) {
     const std::string record = "version=1\npid=" + std::to_string(::getpid()) +
         "\nstart_ticks=" + std::to_string(ticks) + "\nuid=" + std::to_string(::getuid()) +
         "\nname=" + name + "\n";
-    const auto written = ::write(fd, record.data(), record.size());
-    const bool okay = written == static_cast<ssize_t>(record.size()) && ::fsync(fd) == 0;
+    struct stat temporaryStat{};
+    bool okay = ::fstat(fd, &temporaryStat) == 0 && S_ISREG(temporaryStat.st_mode) &&
+                temporaryStat.st_uid == ::getuid();
+    std::size_t offset = 0;
+    while (okay && offset < record.size()) {
+        const auto written = ::write(fd, record.data() + offset, record.size() - offset);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) { okay = false; break; }
+        offset += static_cast<std::size_t>(written);
+    }
+    if (okay) okay = ::fsync(fd) == 0;
     ::close(fd);
     if (!okay) { (void)::unlink(temporary.c_str()); return false; }
     if (::rename(temporary.c_str(), path.c_str()) != 0) { (void)::unlink(temporary.c_str()); return false; }
+    const int directoryFd = ::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (directoryFd >= 0) { (void)::fsync(directoryFd); ::close(directoryFd); }
     return true;
 }
 
@@ -302,6 +313,10 @@ int runSerialConsole(const fs::path& root, const std::string& name) {
 }
 std::string sendMonitorCommand(const std::string& path, const std::string& command) {
     if (path.size() >= sizeof(sockaddr_un::sun_path)) throw std::runtime_error("Monitor socket path is too long");
+    struct stat socketBefore{};
+    if (::lstat(path.c_str(), &socketBefore) != 0 || !S_ISSOCK(socketBefore.st_mode) ||
+        socketBefore.st_uid != ::getuid())
+        throw std::runtime_error("VM monitor path is not an owned Unix socket");
     const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) throw std::runtime_error(std::string("Cannot create monitor socket: ") + std::strerror(errno));
     timeval timeout{2, 0}; (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
@@ -310,15 +325,33 @@ std::string sendMonitorCommand(const std::string& path, const std::string& comma
     if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
         const std::string error = std::strerror(errno); ::close(fd); throw std::runtime_error("VM monitor is unavailable: " + error);
     }
+    struct stat socketAfter{};
+    struct { pid_t pid; uid_t uid; gid_t gid; } peer{};
+    socklen_t peerLength = sizeof(peer);
+    if (::lstat(path.c_str(), &socketAfter) != 0 || socketAfter.st_dev != socketBefore.st_dev ||
+        socketAfter.st_ino != socketBefore.st_ino || !S_ISSOCK(socketAfter.st_mode) ||
+        ::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peerLength) != 0 ||
+        peer.uid != ::getuid()) {
+        ::close(fd);
+        throw std::runtime_error("VM monitor peer or socket identity changed during connection");
+    }
     char greeting[512]{};
-    (void)::recv(fd, greeting, sizeof(greeting) - 1, 0); // consume the HMP greeting/prompt first
+    const auto greetingBytes = ::recv(fd, greeting, sizeof(greeting) - 1, 0);
+    if (greetingBytes <= 0) {
+        const std::string error = greetingBytes == 0 ? "connection closed without an HMP greeting" : std::strerror(errno);
+        ::close(fd);
+        throw std::runtime_error("VM monitor greeting failed: " + error);
+    }
     const std::string request = command + "\n";
     if (::send(fd, request.data(), request.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(request.size())) {
         const std::string error = std::strerror(errno); ::close(fd); throw std::runtime_error("Cannot send monitor command: " + error);
     }
     char buffer[1024]{}; const auto count = ::recv(fd, buffer, sizeof(buffer) - 1, 0); ::close(fd);
-    if (count < 0 && command != "quit") throw std::runtime_error(std::string("Monitor response failed: ") + std::strerror(errno));
-    return count > 0 ? std::string(buffer, static_cast<std::size_t>(count)) : (command == "quit" ? "VM stop requested" : "Command sent");
+    if (count <= 0 && command != "quit") {
+        const std::string error = count == 0 ? "connection closed without a reply" : std::strerror(errno);
+        throw std::runtime_error("Monitor response failed: " + error);
+    }
+    return count > 0 ? std::string(buffer, static_cast<std::size_t>(count)) : "VM stop requested";
 }
 #endif
 void usage() {
@@ -416,8 +449,14 @@ int main(int argc, char** argv) {
                 if (!recoverStaleMonitorSocket(monitor))
                     throw std::runtime_error("Cannot safely recover the monitor socket path");
                 const auto lockPath = serviceLockPath(root, name);
-                const int lockFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+                const int lockFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
                 if (lockFd < 0) throw std::runtime_error(std::string("Cannot open VM service lock: ") + std::strerror(errno));
+                struct stat lockStat{};
+                if (::fstat(lockFd, &lockStat) != 0 || !S_ISREG(lockStat.st_mode) ||
+                    lockStat.st_uid != ::getuid()) {
+                    ::close(lockFd);
+                    throw std::runtime_error("VM service lock must be a regular file owned by the current user");
+                }
                 if (::flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
                     const std::string error = std::strerror(errno); ::close(lockFd);
                     throw std::runtime_error("VM service lock is held by another process: " + error);
