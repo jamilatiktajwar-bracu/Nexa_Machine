@@ -77,6 +77,14 @@ if(NEXA_BUILD_HOST_TOOLS)
      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/vm_storage_cli_tests.py $<TARGET_FILE:nexa-vm>
     )
     set_tests_properties(nexa_vm_storage_cli_tests PROPERTIES TIMEOUT 120)
+    find_program(NEXA_QEMU_IMG_EXECUTABLE qemu-img)
+    if(NEXA_QEMU_IMG_EXECUTABLE)
+     add_test(
+      NAME nexa_qemu_img_storage_integration_tests
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/qemu_img_storage_integration.py $<TARGET_FILE:nexa-vm> ${NEXA_QEMU_IMG_EXECUTABLE}
+     )
+     set_tests_properties(nexa_qemu_img_storage_integration_tests PROPERTIES TIMEOUT 240)
+    endif()
    endif()
   endif()
   add_executable(nexa_tests tests/assembler_tests.cpp)
