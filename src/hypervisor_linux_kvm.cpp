@@ -76,6 +76,8 @@ bool validConfig(const VmConfig& c, std::string& reason) {
     constexpr std::uint64_t minRam=128ULL*1024*1024, maxRam=1024ULL*1024*1024*1024;
     if (c.memoryBytes < minRam || c.memoryBytes > maxRam) { reason="RAM must be between 128 MiB and 1 TiB"; return false; }
     if (c.memoryBytes % (1024ULL * 1024ULL) != 0) { reason="RAM size must be a whole number of MiB"; return false; }
+    if (c.monitorSocketPath.size() >= sizeof(sockaddr_un::sun_path)) { reason="QEMU monitor socket path is too long"; return false; }
+    if (c.monitorSocketPath.find_first_of("\\r\\n") != std::string::npos || c.serialLogPath.find_first_of("\\r\\n") != std::string::npos) { reason="Monitor and serial paths cannot contain line breaks"; return false; }
     if (c.bootImagePath.empty() && c.diskImagePath.empty()) { reason="Specify a boot ISO or virtual disk image"; return false; }
     // Use error_code overloads: malformed paths and permission failures must
     // become ordinary validation errors, never filesystem exceptions.
