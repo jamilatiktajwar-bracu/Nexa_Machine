@@ -85,7 +85,10 @@ bool readConfig(const fs::path& path, VmConfig& config) {
             if (!parseUnsigned(value, config.memoryBytes)) return false;
         } else if (key == "boot_iso") config.bootImagePath = value;
         else if (key == "disk_image") config.diskImagePath = value;
-        else if (key == "disk_bytes") {
+        else if (key == "disk_format") {
+            if (value != "qcow2" && value != "raw") return false;
+            config.diskImageFormat = value;
+        } else if (key == "disk_bytes") {
             if (!parseUnsigned(value, config.diskBytes)) return false;
         } else return false;
     }
@@ -109,6 +112,7 @@ bool writeConfig(const fs::path& path, const VmConfig& config) {
             << "\nmemory_bytes=" << config.memoryBytes
             << "\nboot_iso=" << config.bootImagePath
             << "\ndisk_image=" << config.diskImagePath
+            << "\ndisk_format=" << config.diskImageFormat
             << "\ndisk_bytes=" << config.diskBytes << '\n';
         out.flush();
         if (!out) { out.close(); std::error_code ignored; fs::remove(temporary, ignored); return false; }
