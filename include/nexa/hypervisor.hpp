@@ -35,6 +35,9 @@ struct VmConfig {
     std::string bootImagePath;
     std::string diskImagePath;
     std::uint64_t diskBytes{0};
+    // Optional host-side QEMU monitor socket and serial output log paths.
+    std::string monitorSocketPath;
+    std::string serialLogPath;
 };
 
 struct BackendCapabilities {
