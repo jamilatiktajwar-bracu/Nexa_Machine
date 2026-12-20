@@ -17,6 +17,8 @@
 #include <chrono>
 #include <algorithm>
 #include <cctype>
+#include <fstream>
+#include <sys/stat.h>
 
 namespace nexa::hypervisor {
 namespace {
@@ -80,7 +82,15 @@ bool validConfig(const VmConfig& c, std::string& reason) {
     if (c.memoryBytes < minRam || c.memoryBytes > maxRam) { reason="RAM must be between 128 MiB and 1 TiB"; return false; }
     if (c.memoryBytes % (1024ULL * 1024ULL) != 0) { reason="RAM size must be a whole number of MiB"; return false; }
     if (c.monitorSocketPath.size() >= sizeof(sockaddr_un::sun_path)) { reason="QEMU monitor socket path is too long"; return false; }
-    if (c.monitorSocketPath.find_first_of("\\r\\n") != std::string::npos || c.serialLogPath.find_first_of("\\r\\n") != std::string::npos) { reason="Monitor and serial paths cannot contain line breaks"; return false; }
+    if (c.monitorSocketPath.find_first_of("\\r\\n") != std::string::npos ||
+        c.serialLogPath.find_first_of("\\r\\n") != std::string::npos ||
+        c.serialPtyPathFile.find_first_of("\\r\\n") != std::string::npos ||
+        c.qemuLogPath.find_first_of("\\r\\n") != std::string::npos) {
+        reason="Monitor and serial paths cannot contain line breaks"; return false;
+    }
+    if (!c.serialPtyPathFile.empty() && c.qemuLogPath.empty()) {
+        reason="A QEMU log path is required when requesting a serial PTY"; return false;
+    }
     if (c.bootImagePath.empty() && c.diskImagePath.empty()) { reason="Specify a boot ISO or virtual disk image"; return false; }
     // Use error_code overloads: malformed paths and permission failures must
     // become ordinary validation errors, never filesystem exceptions.
@@ -139,7 +149,8 @@ public:
             if (c.monitorSocketPath.size() >= sizeof(sockaddr_un::sun_path)) return OperationResult::failure("QEMU monitor socket path is too long");
             args.insert(args.end(), {"-monitor", "unix:" + c.monitorSocketPath + ",server=on,wait=off"});
         } else { args.insert(args.end(), {"-monitor", "none"}); }
-        if (!c.serialLogPath.empty()) args.insert(args.end(), {"-serial", "file:" + c.serialLogPath});
+        if (!c.serialPtyPathFile.empty()) args.insert(args.end(), {"-serial", "pty"});
+        else if (!c.serialLogPath.empty()) args.insert(args.end(), {"-serial", "file:" + c.serialLogPath});
         else args.insert(args.end(), {"-serial", "none"});
         if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
         if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=qcow2,if=virtio"}); }
@@ -154,6 +165,15 @@ public:
         if (child<0) { ::close(pipefd[0]);::close(pipefd[1]);return OperationResult::failure(std::string("fork failed: ")+std::strerror(errno)); }
         if (child==0) {
             ::close(pipefd[0]);
+            if (!c.qemuLogPath.empty()) {
+                const int logfd = ::open(c.qemuLogPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+                if (logfd < 0 || ::dup2(logfd, STDERR_FILENO) < 0) {
+                    const int e = errno;
+                    (void)::write(pipefd[1], &e, sizeof(e));
+                    _exit(127);
+                }
+                if (logfd > STDERR_FILENO) ::close(logfd);
+            }
             ::execv(qemu.c_str(),argv.data());
             const int e=errno;
             (void)::write(pipefd[1],&e,sizeof(e));
@@ -165,6 +185,54 @@ public:
         ::close(pipefd[0]);
         if (n>0) { ::waitpid(child,nullptr,0);return OperationResult::failure(std::string("QEMU exec failed: ")+std::strerror(execErr)); }
         pid_=child; monitorPath_=c.monitorSocketPath; state_=RuntimeState::Running;
+        if (!c.serialPtyPathFile.empty()) {
+            std::string ptyPath;
+            for (int attempt = 0; attempt < 80; ++attempt) {
+                std::ifstream log(c.qemuLogPath);
+                std::string contents((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+                const std::string marker = "char device redirected to ";
+                const auto markerPos = contents.find(marker);
+                if (markerPos != std::string::npos) {
+                    const auto begin = markerPos + marker.size();
+                    const auto end = contents.find_first_of(" \\r\\n", begin);
+                    if (end != std::string::npos) ptyPath = contents.substr(begin, end - begin);
+                    else ptyPath = contents.substr(begin);
+                    break;
+                }
+                int status = 0;
+                if (::waitpid(pid_, &status, WNOHANG) == pid_) {
+                    pid_ = -1;
+                    state_ = RuntimeState::Failed;
+                    return OperationResult::failure("QEMU exited before exposing its serial PTY");
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            struct stat ptyStat{};
+            if (ptyPath.rfind("/dev/pts/", 0) != 0 || ::stat(ptyPath.c_str(), &ptyStat) != 0 || !S_ISCHR(ptyStat.st_mode)) {
+                (void)stop();
+                return OperationResult::failure("QEMU did not expose a valid /dev/pts serial device");
+            }
+            const std::string temporary = c.serialPtyPathFile + ".tmp";
+            {
+                std::ofstream out(temporary, std::ios::trunc);
+                if (!out) {
+                    (void)stop();
+                    return OperationResult::failure("Could not persist the QEMU serial PTY path");
+                }
+                out << ptyPath << '\\n';
+                if (!out) {
+                    (void)stop();
+                    return OperationResult::failure("Could not write the QEMU serial PTY path");
+                }
+            }
+            std::error_code renameError;
+            std::filesystem::rename(temporary, c.serialPtyPathFile, renameError);
+            if (renameError) {
+                std::filesystem::remove(temporary);
+                (void)stop();
+                return OperationResult::failure("Could not publish the QEMU serial PTY path: " + renameError.message());
+            }
+        }
         // Catch immediate QEMU startup failures (bad device arguments, missing
         // runtime libraries, etc.) instead of reporting a false running state.
         for (int attempt=0; attempt<4; ++attempt) {
