@@ -87,6 +87,26 @@ OperationResult createVirtualDiskImage(const std::string& path,
                                        std::uint64_t sizeBytes,
                                        const std::string& format = "qcow2");
 
+// Grow a disk image to the requested virtual size. Shrinking is deliberately
+// unsupported; qemu-img is invoked without its explicit --shrink option.
+OperationResult resizeVirtualDiskImage(const std::string& path,
+                                       std::uint64_t newSizeBytes,
+                                       const std::string& format);
+
+// Create a new writable QCOW2 overlay backed by an existing raw or QCOW2 image.
+// The backing image is never modified; the output path must not already exist.
+OperationResult createVirtualDiskOverlay(const std::string& backingPath,
+                                         const std::string& backingFormat,
+                                         const std::string& overlayPath);
+
+// Flatten a disk/backing chain into a standalone QCOW2 image.
+OperationResult flattenVirtualDiskImage(const std::string& sourcePath,
+                                        const std::string& sourceFormat,
+                                        const std::string& destinationPath);
+
+// Return qemu-img's JSON backing-chain inspection output.
+OperationResult inspectVirtualDiskImage(const std::string& path);
+
 class Backend {
 public:
     virtual ~Backend() = default;
