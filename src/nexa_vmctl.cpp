@@ -383,12 +383,17 @@ int main(int argc, char** argv) {
 
 #if defined(__linux__)
         if ((command == "start" || command == "status" || command == "pause" ||
-             command == "resume" || command == "shutdown" || command == "stop") &&
+             command == "resume" || command == "shutdown" || command == "stop" || command == "console") &&
             argc == 3 && validName(argv[2])) {
             const std::string name = argv[2];
             VmConfig config;
             if (!readConfig(root / (name + ".nvm"), config)) throw std::runtime_error("VM config missing, invalid, or unsupported");
             const auto monitor = monitorPath(root, name);
+            if (command == "console") {
+                if (!serviceIdentityMatches(root, name))
+                    throw std::runtime_error("VM service identity is absent or does not match a live supervisor process");
+                return runSerialConsole(root, name);
+            }
             if (command == "start") {
                 if (serviceIdentityMatches(root, name))
                     throw std::runtime_error("VM service is already running (verified by PID and process start time)");
@@ -492,6 +497,8 @@ int main(int argc, char** argv) {
                           << "\nQEMU log: " << qemuLogPath(root, name) << '\n';
                 return 0;
             }
+            if (!serviceIdentityMatches(root, name))
+                throw std::runtime_error("VM service identity is absent or stale; refusing to control an unverified process");
             const std::string monitorCommand = command == "status" ? "info status" :
                 command == "pause" ? "stop" : command == "resume" ? "cont" :
                 command == "shutdown" ? "system_powerdown" : "quit";
@@ -500,7 +507,7 @@ int main(int argc, char** argv) {
         }
 #else
         if ((command == "start" || command == "status" || command == "pause" ||
-             command == "resume" || command == "shutdown" || command == "stop") && argc == 3)
+             command == "resume" || command == "shutdown" || command == "stop" || command == "console") && argc == 3)
             throw std::runtime_error("Background VM service and monitor controls are currently supported on Linux only");
 #endif
 
@@ -536,10 +543,12 @@ int main(int argc, char** argv) {
             auto backend = nexa::hypervisor::createLinuxKvmBackend();
             if (!backend) throw std::runtime_error("Linux KVM backend is unavailable on this platform");
             config.monitorSocketPath = (root / (config.name + ".monitor")).string();
-            config.serialLogPath = (root / (config.name + ".serial.log")).string();
+            config.serialLogPath.clear();
+            config.serialPtyPathFile = serialPtyPathFile(root, config.name);
+            config.qemuLogPath = qemuLogPath(root, config.name);
             const auto started = backend->start(config);
             if (!started.success) throw std::runtime_error(started.message);
-            std::cout << "QEMU started. Commands: status, pause, resume, shutdown, stop\\n";
+            std::cout << "QEMU started. Commands: status, pause, resume, shutdown, console, stop\n";
             std::string line;
             while (std::cout << "nexa-vm> " && std::getline(std::cin, line)) {
                 if (line == "status") {
@@ -549,11 +558,13 @@ int main(int argc, char** argv) {
                 } else if (line == "resume") {
                     const auto result = backend->resume(); std::cout << result.message << '\\n';
                 } else if (line == "shutdown") {
-                    const auto result = backend->requestShutdown(); std::cout << result.message << '\\n';
+                    const auto result = backend->requestShutdown(); std::cout << result.message << '\n';
+                } else if (line == "console") {
+                    (void)runSerialConsole(root, config.name);
                 } else if (line == "stop" || line == "quit") {
                     break;
                 } else if (!line.empty()) {
-                    std::cout << "Unknown command. Use status, pause, resume, shutdown, or stop.\\n";
+                    std::cout << "Unknown command. Use status, pause, resume, shutdown, console, or stop.\n";
                 }
             }
             const auto stopped = backend->stop();
