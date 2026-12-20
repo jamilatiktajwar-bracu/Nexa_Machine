@@ -38,6 +38,9 @@ has not yet been verified on a KVM-capable host in this project.
   a sparse QCOW2 disk with `qemu-img`, then saves the VM definition. It refuses
   existing disk paths and attempts to remove the newly created disk if config
   persistence fails.
+- Version-1 `.nvm` definitions remain backward compatible: an omitted
+  `disk_format` defaults to `qcow2`; `disk_format=raw` is accepted explicitly
+  and displayed by `nexa-vm show`. The runtime validates the format before launch.
 - The backend can attach a NoCloud cloud-init seed ISO to a disk-booted
   guest and expose guest SSH through a loopback-only host-forwarded TCP port.
   Disk boot explicitly uses QEMU boot order `c`; guest SSH forwarding is disabled
