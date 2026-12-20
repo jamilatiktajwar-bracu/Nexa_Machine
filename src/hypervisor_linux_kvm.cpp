@@ -173,6 +173,7 @@ public:
         else if (!c.serialLogPath.empty()) args.insert(args.end(), {"-serial", "file:" + c.serialLogPath});
         else args.insert(args.end(), {"-serial", "none"});
         if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
+        else if (!c.diskImagePath.empty()) { args.insert(args.end(), {"-boot", "order=c"}); }
         if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=qcow2,if=virtio"}); }
         if (!c.cloudInitSeedPath.empty()) {
             args.insert(args.end(), {"-drive", "file=" + c.cloudInitSeedPath + ",format=raw,if=virtio,media=cdrom,readonly=on"});
