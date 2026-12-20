@@ -42,6 +42,10 @@ struct VmConfig {
     // path here. QEMU's stderr is captured in qemuLogPath while discovering it.
     std::string serialPtyPathFile;
     std::string qemuLogPath;
+    // Optional NoCloud seed ISO for cloud-init-enabled Ubuntu cloud images.
+    std::string cloudInitSeedPath;
+    // Loopback-only host TCP port forwarded to guest SSH (port 22); zero disables it.
+    std::uint16_t sshHostForwardPort{0};
 };
 
 struct BackendCapabilities {
