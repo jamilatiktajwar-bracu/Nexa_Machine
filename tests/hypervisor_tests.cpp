@@ -73,13 +73,20 @@ int main() {
     const auto monitor = temp / "qemu.monitor";
     const auto ptyMetadata = temp / "serial.pty";
     const auto qemuLog = temp / "qemu.stderr.log";
+    const auto fakeDisk = temp / "guest.qcow2";
+    const auto fakeSeed = temp / "seed.iso";
+    const auto argsLog = temp / "qemu.args";
     { std::ofstream iso(fakeIso); iso << "test"; }
+    { std::ofstream disk(fakeDisk); disk << "fake qcow2"; }
+    { std::ofstream seed(fakeSeed); seed << "fake cloud-init seed"; }
     {
         std::ofstream script(fakeQemu);
         script << R"SH(#!/bin/sh
 exec python3 - "$@" <<'PYTHON'
 import os, pty, signal, socket, sys, time
 args = sys.argv[1:]
+with open(os.environ["NEXA_FAKE_QEMU_ARGS_LOG"], "w", encoding="utf-8") as captured:
+    captured.write("\n".join(args))
 monitor = None
 for index, argument in enumerate(args[:-1]):
     if argument == "-monitor" and args[index + 1].startswith("unix:"):
@@ -118,10 +125,14 @@ PYTHON
     std::filesystem::permissions(fakeQemu,
         std::filesystem::perms::owner_read | std::filesystem::perms::owner_write | std::filesystem::perms::owner_exec);
     ::setenv("NEXA_QEMU_SYSTEM", fakeQemu.c_str(), 1);
+    ::setenv("NEXA_FAKE_QEMU_ARGS_LOG", argsLog.c_str(), 1);
     auto lifecycle = createLinuxKvmBackend();
     VmConfig live;
     live.name = "lifecycle-test";
     live.bootImagePath = fakeIso.string();
+    live.diskImagePath = fakeDisk.string();
+    live.cloudInitSeedPath = fakeSeed.string();
+    live.sshHostForwardPort = 2222;
     live.monitorSocketPath = monitor.string();
     live.serialPtyPathFile = ptyMetadata.string();
     live.qemuLogPath = qemuLog.string();
@@ -129,6 +140,10 @@ PYTHON
     assert(launched.success);
     assert(lifecycle->state() == RuntimeState::Running);
     assert(std::filesystem::exists(monitor));
+    std::ifstream capturedArgs(argsLog);
+    const std::string qemuArgs((std::istreambuf_iterator<char>(capturedArgs)), std::istreambuf_iterator<char>());
+    assert(qemuArgs.find("hostfwd=tcp:127.0.0.1:2222-:22") != std::string::npos);
+    assert(qemuArgs.find(fakeSeed.string()) != std::string::npos);
     std::ifstream ptyInput(ptyMetadata);
     std::string ptyPath;
     assert(std::getline(ptyInput, ptyPath));
@@ -145,6 +160,7 @@ PYTHON
     assert(lifecycle->stop().success);
     assert(lifecycle->state() == RuntimeState::Stopped);
     ::unsetenv("NEXA_QEMU_SYSTEM");
+    ::unsetenv("NEXA_FAKE_QEMU_ARGS_LOG");
     std::error_code cleanup;
     std::filesystem::remove_all(temp, cleanup);
     std::cout<<"Hypervisor backend validation and lifecycle tests passed\n";
