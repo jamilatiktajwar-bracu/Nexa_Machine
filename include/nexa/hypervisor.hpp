@@ -34,6 +34,8 @@ struct VmConfig {
     std::uint64_t memoryBytes{512ULL * 1024ULL * 1024ULL};
     std::string bootImagePath;
     std::string diskImagePath;
+    // Disk container format passed to QEMU; supported values are qcow2 and raw.
+    std::string diskImageFormat{"qcow2"};
     std::uint64_t diskBytes{0};
     // Optional host-side QEMU monitor socket and serial output log paths.
     std::string monitorSocketPath;
