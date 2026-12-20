@@ -44,8 +44,9 @@ has not yet been verified on a KVM-capable host in this project.
   considered validated; source changes alone are not evidence of a pass.
 - An opt-in `nexa_kvm_iso_smoke_tests` executable and GitHub Actions
   `workflow_dispatch` job can launch a supplied Ubuntu Server ISO using the
-  production QEMU/KVM backend, then query HMP status and cleanly stop QEMU.
-- That smoke test proves QEMU/KVM ISO attachment and hypervisor lifecycle only.
+  production QEMU/KVM backend, query real HMP status, pause, verify paused status,
+  resume, verify running status, request guest ACPI powerdown, and stop QEMU.
+- That smoke test proves real QEMU/KVM monitor lifecycle and ISO attachment only.
   It does **not** prove the Ubuntu installer, kernel, initramfs, or guest
   userspace booted successfully. A guest-serial boot marker or equivalent
   in-guest health probe on a KVM-enabled Linux host is still required.
