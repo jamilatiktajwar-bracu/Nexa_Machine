@@ -597,7 +597,7 @@ int main(int argc, char** argv) {
         if (storageCommand) {
             const std::string name = argv[2];
             if (!validName(name)) throw std::runtime_error("Invalid VM name");
-            auto storageLock = acquireVmStorageLock(root, name);
+            [[maybe_unused]] auto storageLock = acquireVmStorageLock(root, name);
             VmConfig config;
             if (!readConfig(root / (name + ".nvm"), config))
                 throw std::runtime_error("VM config missing, invalid, or unsupported");
@@ -696,6 +696,7 @@ int main(int argc, char** argv) {
                 VmConfig updated = config;
                 updated.diskImagePath = activeOverlay.string();
                 updated.diskImageFormat = "qcow2";
+                updated.diskBytes = getDiskVirtualSize(config.diskImagePath);
                 if (!writeConfig(root / (name + ".nvm"), updated)) {
                     std::error_code ignored; fs::remove(activeOverlay, ignored); fs::remove(snapshotPath, ignored);
                     throw std::runtime_error("Could not persist snapshot overlay; original active disk remains unchanged");
@@ -709,6 +710,7 @@ int main(int argc, char** argv) {
             if (command == "restore") {
                 if (!ownedRegularFile(snapshotPath))
                     throw std::runtime_error("Snapshot does not exist or is not a regular file owned by this user");
+                const std::uint64_t restoredBytes = getDiskVirtualSize(snapshotPath.string());
                 const auto rollbackPath = uniqueManagedDiskPath(snapshotsDir, "pre-restore");
                 createFlatSnapshot(config, rollbackPath);
                 const auto diskDirectory = managedDisksDirectory(root, name);
@@ -722,7 +724,7 @@ int main(int argc, char** argv) {
                 VmConfig updated = config;
                 updated.diskImagePath = restoredOverlay.string();
                 updated.diskImageFormat = "qcow2";
-                updated.diskBytes = getDiskVirtualSize(snapshotPath.string());
+                updated.diskBytes = restoredBytes;
                 if (!writeConfig(root / (name + ".nvm"), updated)) {
                     std::error_code ignored; fs::remove(restoredOverlay, ignored); fs::remove(rollbackPath, ignored);
                     throw std::runtime_error("Could not persist restored disk; previous active disk remains unchanged");
@@ -890,7 +892,7 @@ int main(int argc, char** argv) {
             const auto file = root / (std::string(argv[2]) + ".nvm");
             if (command == "delete") {
 #if defined(__linux__)
-                auto deleteLock = acquireVmStorageLock(root, argv[2]);
+                [[maybe_unused]] auto deleteLock = acquireVmStorageLock(root, argv[2]);
                 requireStoppedStorageOperation(root, argv[2]);
 #endif
                 if (!fs::remove(file, ec) || ec) throw std::runtime_error("VM not found or cannot be deleted");
@@ -907,7 +909,7 @@ int main(int argc, char** argv) {
                 return 0;
             }
 #if defined(__linux__)
-            auto foregroundStorageLock = acquireVmStorageLock(root, config.name);
+            [[maybe_unused]] auto foregroundStorageLock = acquireVmStorageLock(root, config.name);
             requireStoppedStorageOperation(root, config.name);
 #endif
             auto backend = nexa::hypervisor::createLinuxKvmBackend();
