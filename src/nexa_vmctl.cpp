@@ -19,6 +19,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -215,6 +216,7 @@ int main(int argc, char** argv) {
                 if (service < 0) { ::close(ready[0]); ::close(ready[1]); throw std::runtime_error(std::string("Cannot start VM service: ") + std::strerror(errno)); }
                 if (service == 0) {
                     ::close(ready[0]);
+                    (void)::umask(0077);
                     if (::setsid() < 0) { const char msg[]="Cannot detach VM service"; (void)::write(ready[1], "0", 1); (void)::write(ready[1], msg, sizeof(msg)-1); _exit(1); }
                     config.monitorSocketPath = monitor;
                     config.serialLogPath = serialPath(root, name);
