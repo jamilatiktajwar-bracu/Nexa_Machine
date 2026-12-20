@@ -220,12 +220,17 @@ int main(int argc, char** argv) {
                     if (::setsid() < 0) { const char msg[]="Cannot detach VM service"; (void)::write(ready[1], "0", 1); (void)::write(ready[1], msg, sizeof(msg)-1); _exit(1); }
                     config.monitorSocketPath = monitor;
                     config.serialLogPath = serialPath(root, name);
+                    const int nullfd = ::open("/dev/null", O_RDWR);
+                    if (nullfd >= 0) {
+                        (void)::dup2(nullfd, STDIN_FILENO);
+                        (void)::dup2(nullfd, STDOUT_FILENO);
+                        (void)::dup2(nullfd, STDERR_FILENO);
+                        if (nullfd > STDERR_FILENO) ::close(nullfd);
+                    }
                     auto backend = nexa::hypervisor::createLinuxKvmBackend();
                     const auto started = backend ? backend->start(config) : nexa::hypervisor::OperationResult::failure("Linux KVM backend unavailable");
                     if (!started.success) { (void)::write(ready[1], "0", 1); (void)::write(ready[1], started.message.data(), started.message.size()); _exit(1); }
                     (void)::write(ready[1], "1", 1); ::close(ready[1]);
-                    const int nullfd = ::open("/dev/null", O_RDWR);
-                    if (nullfd >= 0) { (void)::dup2(nullfd, STDIN_FILENO); (void)::dup2(nullfd, STDOUT_FILENO); (void)::dup2(nullfd, STDERR_FILENO); if (nullfd > STDERR_FILENO) ::close(nullfd); }
                     while (backend->state() == nexa::hypervisor::RuntimeState::Running ||
                            backend->state() == nexa::hypervisor::RuntimeState::Paused ||
                            backend->state() == nexa::hypervisor::RuntimeState::Stopping)
