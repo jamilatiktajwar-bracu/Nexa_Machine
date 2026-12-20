@@ -54,6 +54,8 @@ OperationResult monitorCommand(const std::string& path, const char* command) {
         ::close(fd);
         return OperationResult::failure(message);
     }
+    char greeting[512]{};
+    (void)::recv(fd, greeting, sizeof(greeting) - 1, 0); // consume the HMP greeting/prompt first
     std::string request(command);
     request.push_back('\\n');
     const auto sent = ::send(fd, request.data(), request.size(), MSG_NOSIGNAL);
