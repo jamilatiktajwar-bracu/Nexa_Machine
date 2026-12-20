@@ -133,9 +133,11 @@ PYTHON
     std::string ptyPath;
     assert(std::getline(ptyInput, ptyPath));
     assert(ptyPath.rfind("/dev/pts/", 0) == 0);
-    assert(lifecycle->pause().success);
+    const auto paused = lifecycle->pause();
+    assert(paused.success && paused.message.find("OK: stop") != std::string::npos);
     assert(lifecycle->state() == RuntimeState::Paused);
-    assert(lifecycle->resume().success);
+    const auto resumed = lifecycle->resume();
+    assert(resumed.success && resumed.message.find("OK: cont") != std::string::npos);
     assert(lifecycle->state() == RuntimeState::Running);
     const auto powerdown = lifecycle->requestShutdown();
     assert(powerdown.success);
