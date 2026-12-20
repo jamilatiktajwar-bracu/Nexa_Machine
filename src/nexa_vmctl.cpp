@@ -283,6 +283,111 @@ bool writeServiceIdentity(const fs::path& root, const std::string& name) {
     return true;
 }
 
+class VmStorageLock {
+public:
+    explicit VmStorageLock(int fd) : fd_(fd) {}
+    VmStorageLock(const VmStorageLock&) = delete;
+    VmStorageLock& operator=(const VmStorageLock&) = delete;
+    VmStorageLock(VmStorageLock&& other) noexcept : fd_(other.fd_) { other.fd_ = -1; }
+    ~VmStorageLock() { if (fd_ >= 0) ::close(fd_); }
+private:
+    int fd_{-1};
+};
+
+VmStorageLock acquireVmStorageLock(const fs::path& root, const std::string& name) {
+    const auto path = serviceLockPath(root, name);
+    const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) throw std::runtime_error(std::string("Cannot open VM storage lock: ") + std::strerror(errno));
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::getuid()) {
+        ::close(fd);
+        throw std::runtime_error("VM storage lock must be a regular file owned by the current user");
+    }
+    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        const std::string error = std::strerror(errno);
+        ::close(fd);
+        throw std::runtime_error("VM is running or another storage operation holds its lock: " + error);
+    }
+    return VmStorageLock(fd);
+}
+
+void ensurePrivateDirectory(const fs::path& path) {
+    std::error_code ec;
+    fs::create_directories(path, ec);
+    if (ec) throw std::runtime_error("Cannot create storage directory: " + ec.message());
+    struct stat st{};
+    if (::lstat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::getuid())
+        throw std::runtime_error("Storage directory must be a real directory owned by the current user");
+    if (::chmod(path.c_str(), 0700) != 0)
+        throw std::runtime_error(std::string("Cannot secure storage directory permissions: ") + std::strerror(errno));
+}
+
+fs::path uniqueManagedDiskPath(const fs::path& directory, const std::string& prefix) {
+    const auto stamp = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    for (unsigned attempt = 0; attempt < 1000; ++attempt) {
+        const auto suffix = std::to_string(stamp) + "-" + std::to_string(::getpid()) + "-" + std::to_string(attempt);
+        const auto candidate = directory / (prefix + "-" + suffix + ".qcow2");
+        struct stat st{};
+        if (::lstat(candidate.c_str(), &st) != 0 && errno == ENOENT) return candidate;
+        if (errno != 0 && errno != EEXIST) break;
+    }
+    throw std::runtime_error("Cannot allocate a unique managed disk image path");
+}
+
+bool parseVirtualSize(const std::string& infoJson, std::uint64_t& size) {
+    const auto key = infoJson.find("\"virtual-size\"");
+    if (key == std::string::npos) return false;
+    const auto colon = infoJson.find(':', key);
+    if (colon == std::string::npos) return false;
+    auto begin = colon + 1;
+    while (begin < infoJson.size() && (infoJson[begin] == ' ' || infoJson[begin] == '\t' ||
+           infoJson[begin] == '\r' || infoJson[begin] == '\n')) ++begin;
+    auto end = begin;
+    while (end < infoJson.size() && infoJson[end] >= '0' && infoJson[end] <= '9') ++end;
+    if (end == begin) return false;
+    const auto parsed = std::from_chars(infoJson.data() + begin, infoJson.data() + end, size);
+    return parsed.ec == std::errc{} && parsed.ptr == infoJson.data() + end;
+}
+
+std::uint64_t getDiskVirtualSize(const std::string& path) {
+    const auto info = nexa::hypervisor::inspectVirtualDiskImage(path);
+    if (!info.success) throw std::runtime_error(info.message);
+    std::uint64_t size = 0;
+    if (!parseVirtualSize(info.message, size) || size == 0)
+        throw std::runtime_error("qemu-img info did not report a valid virtual-size");
+    return size;
+}
+
+void createFlatSnapshot(const VmConfig& config, const fs::path& snapshotPath) {
+    const auto flattened = nexa::hypervisor::flattenVirtualDiskImage(
+        config.diskImagePath, config.diskImageFormat, snapshotPath.string());
+    if (!flattened.success) throw std::runtime_error(flattened.message);
+    if (::chmod(snapshotPath.c_str(), 0400) != 0) {
+        const std::string error = std::strerror(errno);
+        std::error_code ignored;
+        fs::remove(snapshotPath, ignored);
+        throw std::runtime_error("Cannot mark snapshot base read-only: " + error);
+    }
+}
+
+fs::path snapshotsDirectory(const fs::path& root, const std::string& name) {
+    const auto path = root / (name + ".snapshots");
+    ensurePrivateDirectory(path);
+    return path;
+}
+
+fs::path managedDisksDirectory(const fs::path& root, const std::string& name) {
+    const auto path = root / (name + ".disks");
+    ensurePrivateDirectory(path);
+    return path;
+}
+
+void requireStoppedStorageOperation(const fs::path& root, const std::string& name) {
+    if (serviceIdentityMatches(root, name))
+        throw std::runtime_error("VM is running; disk mutation is allowed only while the VM is stopped");
+}
+
 bool recoverStaleMonitorSocket(const std::string& path) {
     struct stat before{};
     if (::lstat(path.c_str(), &before) != 0) return errno == ENOENT;
