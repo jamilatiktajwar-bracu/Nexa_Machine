@@ -290,6 +290,12 @@ public:
     VmStorageLock& operator=(const VmStorageLock&) = delete;
     VmStorageLock(VmStorageLock&& other) noexcept : fd_(other.fd_) { other.fd_ = -1; }
     ~VmStorageLock() { if (fd_ >= 0) ::close(fd_); }
+    void retainForQemuChild() {
+        if (fd_ < 0) throw std::runtime_error("VM storage lock is not held");
+        const int flags = ::fcntl(fd_, F_GETFD);
+        if (flags < 0 || ::fcntl(fd_, F_SETFD, flags & ~FD_CLOEXEC) != 0)
+            throw std::runtime_error(std::string("Cannot retain VM storage lock across QEMU exec: ") + std::strerror(errno));
+    }
 private:
     int fd_{-1};
 };
@@ -796,6 +802,16 @@ int main(int argc, char** argv) {
                         (void)::write(ready[1], "0", 1); (void)::write(ready[1], msg, sizeof(msg) - 1);
                         ::close(lockFd); (void)::unlink(lockPath.c_str()); _exit(1);
                     }
+                    // Keep the advisory lock descriptor alive in QEMU too. If the
+                    // supervisor unexpectedly exits, the guest process still
+                    // excludes offline disk mutation until QEMU itself exits.
+                    const int lockFlags = ::fcntl(lockFd, F_GETFD);
+                    if (lockFlags < 0 || ::fcntl(lockFd, F_SETFD, lockFlags & ~FD_CLOEXEC) != 0) {
+                        const char msg[] = "Cannot pass VM storage lock to QEMU";
+                        (void)::write(ready[1], "0", 1);
+                        (void)::write(ready[1], msg, sizeof(msg) - 1);
+                        ::close(lockFd); (void)::unlink(lockPath.c_str()); _exit(1);
+                    }
                     config.monitorSocketPath = monitor;
                     config.serialLogPath.clear();
                     config.serialPtyPathFile = serialPtyPathFile(root, name);
@@ -913,6 +929,7 @@ int main(int argc, char** argv) {
             [[maybe_unused]] auto foregroundStorageLock = acquireVmStorageLock(root, config.name);
             requireStoppedStorageOperation(root, config.name);
 #endif
+            foregroundStorageLock.retainForQemuChild();
             auto backend = nexa::hypervisor::createLinuxKvmBackend();
             if (!backend) throw std::runtime_error("Linux KVM backend is unavailable on this platform");
             config.monitorSocketPath = (root / (config.name + ".monitor")).string();
