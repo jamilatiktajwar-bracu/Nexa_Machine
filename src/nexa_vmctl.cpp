@@ -179,10 +179,12 @@ bool serviceIdentityMatches(const fs::path& root, const std::string& name) {
     if (!input) return false;
     std::uint64_t pidValue = 0, expectedTicks = 0, uidValue = 0;
     unsigned version = 0;
-    std::string key, value, storedName;
-    while (std::getline(input, key, '=')) {
-        if (!std::getline(input, value)) return false;
-        if (value.find('\n') != std::string::npos) return false;
+    std::string line, storedName;
+    while (std::getline(input, line)) {
+        const auto split = line.find('=');
+        if (split == std::string::npos) return false;
+        const auto key = line.substr(0, split);
+        const auto value = line.substr(split + 1);
         if (key == "version") {
             std::uint64_t parsed{}; if (!parseUnsigned(value, parsed)) return false; version = static_cast<unsigned>(parsed);
         } else if (key == "pid") { if (!parseUnsigned(value, pidValue)) return false; }
@@ -388,18 +390,50 @@ int main(int argc, char** argv) {
             if (!readConfig(root / (name + ".nvm"), config)) throw std::runtime_error("VM config missing, invalid, or unsupported");
             const auto monitor = monitorPath(root, name);
             if (command == "start") {
-                std::error_code existsError;
-                if (fs::exists(monitor, existsError) || existsError) throw std::runtime_error("VM monitor socket already exists or cannot be inspected; check whether the VM is already running");
+                if (serviceIdentityMatches(root, name))
+                    throw std::runtime_error("VM service is already running (verified by PID and process start time)");
+                const auto identity = serviceIdentityPath(root, name);
+                struct stat identityStat{};
+                if (::lstat(identity.c_str(), &identityStat) == 0) {
+                    if (!S_ISREG(identityStat.st_mode) || identityStat.st_uid != ::getuid())
+                        throw std::runtime_error("Refusing to remove an unsafe or foreign-owned service identity file");
+                    if (::unlink(identity.c_str()) != 0)
+                        throw std::runtime_error(std::string("Cannot remove stale service identity: ") + std::strerror(errno));
+                } else if (errno != ENOENT) {
+                    throw std::runtime_error(std::string("Cannot inspect service identity: ") + std::strerror(errno));
+                }
+                if (!recoverStaleMonitorSocket(monitor))
+                    throw std::runtime_error("Cannot safely recover the monitor socket path");
+                const auto lockPath = serviceLockPath(root, name);
+                const int lockFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+                if (lockFd < 0) throw std::runtime_error(std::string("Cannot open VM service lock: ") + std::strerror(errno));
+                if (::flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
+                    const std::string error = std::strerror(errno); ::close(lockFd);
+                    throw std::runtime_error("VM service lock is held by another process: " + error);
+                }
                 int ready[2];
-                if (::pipe(ready) != 0) throw std::runtime_error(std::string("Cannot create service pipe: ") + std::strerror(errno));
+                if (::pipe(ready) != 0) {
+                    const std::string error = std::strerror(errno); ::close(lockFd); (void)::unlink(lockPath.c_str());
+                    throw std::runtime_error("Cannot create service pipe: " + error);
+                }
                 const pid_t service = ::fork();
-                if (service < 0) { ::close(ready[0]); ::close(ready[1]); throw std::runtime_error(std::string("Cannot start VM service: ") + std::strerror(errno)); }
+                if (service < 0) {
+                    const std::string error = std::strerror(errno);
+                    ::close(ready[0]); ::close(ready[1]); ::close(lockFd); (void)::unlink(lockPath.c_str());
+                    throw std::runtime_error("Cannot start VM service: " + error);
+                }
                 if (service == 0) {
                     ::close(ready[0]);
                     (void)::umask(0077);
-                    if (::setsid() < 0) { const char msg[]="Cannot detach VM service"; (void)::write(ready[1], "0", 1); (void)::write(ready[1], msg, sizeof(msg)-1); _exit(1); }
+                    if (::setsid() < 0) {
+                        const char msg[] = "Cannot detach VM service";
+                        (void)::write(ready[1], "0", 1); (void)::write(ready[1], msg, sizeof(msg) - 1);
+                        ::close(lockFd); (void)::unlink(lockPath.c_str()); _exit(1);
+                    }
                     config.monitorSocketPath = monitor;
-                    config.serialLogPath = serialPath(root, name);
+                    config.serialLogPath.clear();
+                    config.serialPtyPathFile = serialPtyPathFile(root, name);
+                    config.qemuLogPath = qemuLogPath(root, name);
                     const int nullfd = ::open("/dev/null", O_RDWR);
                     if (nullfd >= 0) {
                         (void)::dup2(nullfd, STDIN_FILENO);
@@ -412,29 +446,50 @@ int main(int argc, char** argv) {
                     if (started.success) {
                         bool monitorReady = false;
                         for (int attempt = 0; attempt < 40; ++attempt) {
-                            std::error_code socketError;
-                            if (fs::exists(monitor, socketError) && !socketError) { monitorReady = true; break; }
+                            struct stat socketStat{};
+                            if (::lstat(monitor.c_str(), &socketStat) == 0 && S_ISSOCK(socketStat.st_mode) &&
+                                socketStat.st_uid == ::getuid()) { monitorReady = true; break; }
                             if (backend->state() != nexa::hypervisor::RuntimeState::Running) break;
                             std::this_thread::sleep_for(std::chrono::milliseconds(50));
                         }
                         if (!monitorReady) {
                             (void)backend->stop();
                             started = nexa::hypervisor::OperationResult::failure("QEMU monitor socket did not become ready");
+                        } else if (!writeServiceIdentity(root, name)) {
+                            (void)backend->stop();
+                            started = nexa::hypervisor::OperationResult::failure("Could not persist verified VM service identity");
                         }
                     }
-                    if (!started.success) { (void)::write(ready[1], "0", 1); (void)::write(ready[1], started.message.data(), started.message.size()); _exit(1); }
+                    if (!started.success) {
+                        (void)::write(ready[1], "0", 1);
+                        (void)::write(ready[1], started.message.data(), started.message.size());
+                        (void)::unlink(identity.c_str());
+                        ::close(ready[1]); ::close(lockFd); (void)::unlink(lockPath.c_str()); _exit(1);
+                    }
                     (void)::write(ready[1], "1", 1); ::close(ready[1]);
                     while (backend->state() == nexa::hypervisor::RuntimeState::Running ||
                            backend->state() == nexa::hypervisor::RuntimeState::Paused ||
                            backend->state() == nexa::hypervisor::RuntimeState::Stopping)
                         std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                    (void)backend->stop();
+                    if (serviceIdentityMatches(root, name)) (void)::unlink(identity.c_str());
+                    (void)::unlink(serialPtyPathFile(root, name).c_str());
+                    ::close(lockFd); (void)::unlink(lockPath.c_str());
                     _exit(0);
                 }
-                ::close(ready[1]); char result = '0'; const auto got = ::read(ready[0], &result, 1);
-                char message[512]{}; const auto count = result == '0' ? ::read(ready[0], message, sizeof(message)-1) : 0;
+                ::close(ready[1]);
+                char result = '0';
+                const auto got = ::read(ready[0], &result, 1);
+                char message[512]{};
+                const auto count = result == '0' ? ::read(ready[0], message, sizeof(message) - 1) : 0;
                 ::close(ready[0]);
-                if (got != 1 || result != '1') throw std::runtime_error(count > 0 ? std::string(message, static_cast<std::size_t>(count)) : "VM service failed to start");
-                std::cout << "VM service started in background. Serial log: " << serialPath(root, name) << '\n';
+                ::close(lockFd);
+                if (got != 1 || result != '1') {
+                    (void)::unlink(lockPath.c_str());
+                    throw std::runtime_error(count > 0 ? std::string(message, static_cast<std::size_t>(count)) : "VM service failed to start");
+                }
+                std::cout << "VM service started. Attach with: nexa-vm console " << name
+                          << "\nQEMU log: " << qemuLogPath(root, name) << '\n';
                 return 0;
             }
             const std::string monitorCommand = command == "status" ? "info status" :
