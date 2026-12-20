@@ -889,6 +889,10 @@ int main(int argc, char** argv) {
             argc == 3 && validName(argv[2])) {
             const auto file = root / (std::string(argv[2]) + ".nvm");
             if (command == "delete") {
+#if defined(__linux__)
+                auto deleteLock = acquireVmStorageLock(root, argv[2]);
+                requireStoppedStorageOperation(root, argv[2]);
+#endif
                 if (!fs::remove(file, ec) || ec) throw std::runtime_error("VM not found or cannot be deleted");
                 std::cout << "Deleted VM definition; disk image was retained.\n";
                 return 0;
@@ -902,6 +906,10 @@ int main(int argc, char** argv) {
                           << " (" << config.diskImageFormat << ")\n";
                 return 0;
             }
+#if defined(__linux__)
+            auto foregroundStorageLock = acquireVmStorageLock(root, config.name);
+            requireStoppedStorageOperation(root, config.name);
+#endif
             auto backend = nexa::hypervisor::createLinuxKvmBackend();
             if (!backend) throw std::runtime_error("Linux KVM backend is unavailable on this platform");
             config.monitorSocketPath = (root / (config.name + ".monitor")).string();
