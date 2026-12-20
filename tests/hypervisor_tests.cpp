@@ -40,6 +40,11 @@ int main() {
     assert(!result.success);
     assert(result.message.find("whole number of MiB")!=std::string::npos);
     bad.memoryBytes=512ULL*1024*1024;
+    bad.monitorSocketPath=std::string(200, 'x');
+    result=backend->start(bad);
+    assert(!result.success);
+    assert(result.message.find("monitor socket path is too long")!=std::string::npos);
+    bad.monitorSocketPath.clear();
     bad.diskImagePath="/tmp/disk,image.raw";
     result=backend->start(bad);
     assert(!result.success);
