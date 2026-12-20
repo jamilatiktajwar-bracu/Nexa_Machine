@@ -228,7 +228,20 @@ int main(int argc, char** argv) {
                         if (nullfd > STDERR_FILENO) ::close(nullfd);
                     }
                     auto backend = nexa::hypervisor::createLinuxKvmBackend();
-                    const auto started = backend ? backend->start(config) : nexa::hypervisor::OperationResult::failure("Linux KVM backend unavailable");
+                    auto started = backend ? backend->start(config) : nexa::hypervisor::OperationResult::failure("Linux KVM backend unavailable");
+                    if (started.success) {
+                        bool monitorReady = false;
+                        for (int attempt = 0; attempt < 40; ++attempt) {
+                            std::error_code socketError;
+                            if (fs::exists(monitor, socketError) && !socketError) { monitorReady = true; break; }
+                            if (backend->state() != nexa::hypervisor::RuntimeState::Running) break;
+                            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                        }
+                        if (!monitorReady) {
+                            (void)backend->stop();
+                            started = nexa::hypervisor::OperationResult::failure("QEMU monitor socket did not become ready");
+                        }
+                    }
                     if (!started.success) { (void)::write(ready[1], "0", 1); (void)::write(ready[1], started.message.data(), started.message.size()); _exit(1); }
                     (void)::write(ready[1], "1", 1); ::close(ready[1]);
                     while (backend->state() == nexa::hypervisor::RuntimeState::Running ||
