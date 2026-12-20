@@ -684,6 +684,7 @@ int main(int argc, char** argv) {
                 struct stat existing{};
                 if (::lstat(snapshotPath.c_str(), &existing) == 0 || errno != ENOENT)
                     throw std::runtime_error("Snapshot already exists or its path cannot be safely inspected");
+                const std::uint64_t currentBytes = getDiskVirtualSize(config.diskImagePath);
                 createFlatSnapshot(config, snapshotPath);
                 const auto diskDirectory = managedDisksDirectory(root, name);
                 const auto activeOverlay = uniqueManagedDiskPath(diskDirectory, "active");
@@ -696,7 +697,7 @@ int main(int argc, char** argv) {
                 VmConfig updated = config;
                 updated.diskImagePath = activeOverlay.string();
                 updated.diskImageFormat = "qcow2";
-                updated.diskBytes = getDiskVirtualSize(config.diskImagePath);
+                updated.diskBytes = currentBytes;
                 if (!writeConfig(root / (name + ".nvm"), updated)) {
                     std::error_code ignored; fs::remove(activeOverlay, ignored); fs::remove(snapshotPath, ignored);
                     throw std::runtime_error("Could not persist snapshot overlay; original active disk remains unchanged");
