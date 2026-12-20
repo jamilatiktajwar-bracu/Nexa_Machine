@@ -9,12 +9,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(nexa_hypervisor STATIC src/hypervisor_linux_kvm.cpp)
 target_include_directories(nexa_hypervisor PUBLIC include)
 
-# Real host-virtualization management CLI. This is separate from the
-# educational NexaOS simulator and always talks to a hypervisor backend.
-add_executable(nexa-vm src/nexa_vmctl.cpp)
-target_include_directories(nexa-vm PRIVATE include)
-target_link_libraries(nexa-vm PRIVATE nexa_hypervisor)
-install(TARGETS nexa-vm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+# Real host-virtualization management CLI. Host-only: iOS and Android
+# frontends consume the portable VM core and do not install a host CLI binary.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT ANDROID)
+ add_executable(nexa-vm src/nexa_vmctl.cpp)
+ target_include_directories(nexa-vm PRIVATE include)
+ target_link_libraries(nexa-vm PRIVATE nexa_hypervisor)
+ install(TARGETS nexa-vm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 if(MSVC)
  target_compile_options(nexa_hypervisor PRIVATE /W4 /permissive-)
 else()
@@ -67,6 +69,7 @@ if(NEXA_BUILD_HOST_TOOLS)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
    add_executable(nexa_vm_service_tests tests/vm_service_tests.cpp)
    target_include_directories(nexa_vm_service_tests PRIVATE include)
+   target_link_libraries(nexa_vm_service_tests PRIVATE nexa_hypervisor)
    add_test(NAME nexa_vm_service_tests COMMAND nexa_vm_service_tests)
   endif()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
