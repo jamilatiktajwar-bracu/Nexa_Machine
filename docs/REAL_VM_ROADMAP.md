@@ -67,6 +67,10 @@ has not yet been verified on a KVM-capable host in this project.
 - A black-box CLI test uses a fake `qemu-img` to cover create, overlay, resize,
   flatten, snapshot, restore, chain inspection, grow-only rejection, and lock
   exclusion without requiring /dev/kvm or modifying real guest data.
+- Linux CI also installs `qemu-utils` and, when `qemu-img` is found, runs a real
+  disk integration test against the installed tool. It validates actual QCOW2
+  backing-chain metadata, grow-only resize, restore, flatten, and
+  `qemu-img check` integrity without starting a guest or requiring /dev/kvm.
 - The backend can attach a NoCloud cloud-init seed ISO to a disk-booted
   guest and expose guest SSH through a loopback-only host-forwarded TCP port.
   Disk boot explicitly uses QEMU boot order `c`; guest SSH forwarding is disabled
