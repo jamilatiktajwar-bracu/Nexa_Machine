@@ -69,6 +69,16 @@ if(NEXA_BUILD_HOST_TOOLS)
    target_include_directories(nexa_vm_service_tests PRIVATE include)
    add_test(NAME nexa_vm_service_tests COMMAND nexa_vm_service_tests)
   endif()
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+   find_package(Python3 COMPONENTS Interpreter QUIET)
+   if(Python3_Interpreter_FOUND)
+    add_test(
+     NAME nexa_vm_storage_cli_tests
+     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/vm_storage_cli_tests.py $<TARGET_FILE:nexa-vm>
+    )
+    set_tests_properties(nexa_vm_storage_cli_tests PROPERTIES TIMEOUT 120)
+   endif()
+  endif()
   add_executable(nexa_tests tests/assembler_tests.cpp)
   target_link_libraries(nexa_tests PRIVATE nexa_vm_core)
   add_executable(nexa_platform_tests tests/platform_tests.cpp src/platform.cpp)
