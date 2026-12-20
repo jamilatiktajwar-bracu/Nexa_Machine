@@ -38,6 +38,10 @@ struct VmConfig {
     // Optional host-side QEMU monitor socket and serial output log paths.
     std::string monitorSocketPath;
     std::string serialLogPath;
+    // When set, ask QEMU for a PTY-backed serial device and persist its slave
+    // path here. QEMU's stderr is captured in qemuLogPath while discovering it.
+    std::string serialPtyPathFile;
+    std::string qemuLogPath;
 };
 
 struct BackendCapabilities {
