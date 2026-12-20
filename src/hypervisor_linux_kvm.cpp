@@ -83,9 +83,9 @@ bool validConfig(const VmConfig& c, std::string& reason) {
     if (c.memoryBytes % (1024ULL * 1024ULL) != 0) { reason="RAM size must be a whole number of MiB"; return false; }
     if (c.monitorSocketPath.size() >= sizeof(sockaddr_un::sun_path)) { reason="QEMU monitor socket path is too long"; return false; }
     if (c.monitorSocketPath.find_first_of("\r\n") != std::string::npos ||
-        c.serialLogPath.find_first_of("\\r\\n") != std::string::npos ||
-        c.serialPtyPathFile.find_first_of("\\r\\n") != std::string::npos ||
-        c.qemuLogPath.find_first_of("\\r\\n") != std::string::npos) {
+        c.serialLogPath.find_first_of("\r\n") != std::string::npos ||
+        c.serialPtyPathFile.find_first_of("\r\n") != std::string::npos ||
+        c.qemuLogPath.find_first_of("\r\n") != std::string::npos) {
         reason="Monitor and serial paths cannot contain line breaks"; return false;
     }
     if (!c.serialPtyPathFile.empty() && c.qemuLogPath.empty()) {
