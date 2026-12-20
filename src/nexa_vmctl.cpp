@@ -525,6 +525,11 @@ void usage() {
         "  nexa-vm status NAME | pause NAME | resume NAME | shutdown NAME | stop NAME\n"
         "  nexa-vm run NAME   (foreground interactive monitor session)\n"
         "  nexa-vm console NAME   (interactive PTY serial terminal; Ctrl+] exits)\n"
+        "  nexa-vm resize NAME SIZE_GB   (grow-only; creates a pre-resize safety snapshot)\n"
+        "  nexa-vm disk-info NAME   (JSON backing-chain inspection)\n"
+        "  nexa-vm flatten NAME   (flatten backing chain into a standalone QCOW2 disk)\n"
+        "  nexa-vm snapshot NAME SNAPSHOT_NAME | snapshots NAME | restore NAME SNAPSHOT_NAME\n"
+        "Storage operations require the VM to be stopped.\n"
         "Environment: NEXA_VM_HOME overrides the VM data directory.\n";
 }
 }
@@ -581,6 +586,153 @@ int main(int argc, char** argv) {
         }
 
 #if defined(__linux__)
+        const bool storageCommand =
+            (command == "resize" && argc == 4) ||
+            (command == "disk-info" && argc == 3) ||
+            (command == "flatten" && argc == 3) ||
+            (command == "snapshot" && argc == 4) ||
+            (command == "snapshots" && argc == 3) ||
+            (command == "restore" && argc == 4);
+        if (storageCommand) {
+            const std::string name = argv[2];
+            if (!validName(name)) throw std::runtime_error("Invalid VM name");
+            auto storageLock = acquireVmStorageLock(root, name);
+            VmConfig config;
+            if (!readConfig(root / (name + ".nvm"), config))
+                throw std::runtime_error("VM config missing, invalid, or unsupported");
+            requireStoppedStorageOperation(root, name);
+            if (config.diskImagePath.empty())
+                throw std::runtime_error("VM has no configured virtual disk");
+
+            if (command == "disk-info") {
+                const auto info = nexa::hypervisor::inspectVirtualDiskImage(config.diskImagePath);
+                if (!info.success) throw std::runtime_error(info.message);
+                std::cout << info.message << '\n';
+                return 0;
+            }
+
+            const auto snapshotsDir = snapshotsDirectory(root, name);
+            if (command == "snapshots") {
+                bool any = false;
+                for (fs::directory_iterator it(snapshotsDir, ec), end; !ec && it != end; it.increment(ec)) {
+                    struct stat st{};
+                    if (::lstat(it->path().c_str(), &st) != 0 || !S_ISREG(st.st_mode) ||
+                        st.st_uid != ::getuid() || it->path().extension() != ".qcow2") continue;
+                    std::cout << it->path().stem().string() << '\n';
+                    any = true;
+                }
+                if (ec) throw std::runtime_error("Cannot enumerate snapshots: " + ec.message());
+                if (!any) std::cout << "No disk snapshots exist for " << name << ".\n";
+                return 0;
+            }
+
+            if (command == "resize") {
+                std::uint64_t sizeGiB = 0;
+                constexpr std::uint64_t gib = 1024ULL * 1024ULL * 1024ULL;
+                if (!parseUnsigned(argv[3], sizeGiB) || sizeGiB == 0 ||
+                    sizeGiB > std::numeric_limits<std::uint64_t>::max() / gib)
+                    throw std::runtime_error("Target size must be a positive GiB value within uint64 range");
+                const std::uint64_t targetBytes = sizeGiB * gib;
+                const std::uint64_t currentBytes = getDiskVirtualSize(config.diskImagePath);
+                if (targetBytes <= currentBytes)
+                    throw std::runtime_error("Resize is grow-only; target size must exceed current virtual size");
+                const auto backupPath = uniqueManagedDiskPath(snapshotsDir, "pre-resize");
+                createFlatSnapshot(config, backupPath);
+                VmConfig updated = config;
+                updated.diskBytes = targetBytes;
+                if (!writeConfig(root / (name + ".nvm"), updated)) {
+                    std::error_code ignored; fs::remove(backupPath, ignored);
+                    throw std::runtime_error("Could not persist target disk size; disk was not resized");
+                }
+                const auto resized = nexa::hypervisor::resizeVirtualDiskImage(
+                    config.diskImagePath, targetBytes, config.diskImageFormat);
+                if (!resized.success) {
+                    if (!writeConfig(root / (name + ".nvm"), config))
+                        throw std::runtime_error(resized.message + "; WARNING: could not roll back the VM config. Pre-resize recovery snapshot: " + backupPath.string());
+                    throw std::runtime_error(resized.message + "; pre-resize recovery snapshot retained at " + backupPath.string());
+                }
+                std::cout << resized.message << "\nPre-resize recovery snapshot: " << backupPath << '\n'
+                          << "Expand the guest partition/filesystem inside the operating system if required.\n";
+                return 0;
+            }
+
+            if (command == "flatten") {
+                const auto diskDirectory = managedDisksDirectory(root, name);
+                const auto destination = uniqueManagedDiskPath(diskDirectory, "flattened");
+                const auto flattened = nexa::hypervisor::flattenVirtualDiskImage(
+                    config.diskImagePath, config.diskImageFormat, destination.string());
+                if (!flattened.success) throw std::runtime_error(flattened.message);
+                VmConfig updated = config;
+                updated.diskImagePath = destination.string();
+                updated.diskImageFormat = "qcow2";
+                if (!writeConfig(root / (name + ".nvm"), updated)) {
+                    std::error_code ignored; fs::remove(destination, ignored);
+                    throw std::runtime_error("Could not persist flattened disk config; original disk chain was retained");
+                }
+                std::cout << flattened.message << "\nNew active disk: " << destination
+                          << "\nPrevious disk chain retained unchanged.\n";
+                return 0;
+            }
+
+            const std::string snapshotName = argv[3];
+            if (!validName(snapshotName))
+                throw std::runtime_error("Snapshot name may contain only letters, digits, dot, underscore, and hyphen");
+            const auto snapshotPath = snapshotsDir / (snapshotName + ".qcow2");
+
+            if (command == "snapshot") {
+                struct stat existing{};
+                if (::lstat(snapshotPath.c_str(), &existing) == 0 || errno != ENOENT)
+                    throw std::runtime_error("Snapshot already exists or its path cannot be safely inspected");
+                createFlatSnapshot(config, snapshotPath);
+                const auto diskDirectory = managedDisksDirectory(root, name);
+                const auto activeOverlay = uniqueManagedDiskPath(diskDirectory, "active");
+                const auto overlay = nexa::hypervisor::createVirtualDiskOverlay(
+                    snapshotPath.string(), "qcow2", activeOverlay.string());
+                if (!overlay.success) {
+                    std::error_code ignored; fs::remove(snapshotPath, ignored);
+                    throw std::runtime_error(overlay.message);
+                }
+                VmConfig updated = config;
+                updated.diskImagePath = activeOverlay.string();
+                updated.diskImageFormat = "qcow2";
+                if (!writeConfig(root / (name + ".nvm"), updated)) {
+                    std::error_code ignored; fs::remove(activeOverlay, ignored); fs::remove(snapshotPath, ignored);
+                    throw std::runtime_error("Could not persist snapshot overlay; original active disk remains unchanged");
+                }
+                std::cout << "Disk snapshot created: " << snapshotPath
+                          << "\nActive writable overlay: " << activeOverlay
+                          << "\nSnapshot base is read-only; VM must remain stopped during storage operations.\n";
+                return 0;
+            }
+
+            if (command == "restore") {
+                if (!ownedRegularFile(snapshotPath))
+                    throw std::runtime_error("Snapshot does not exist or is not a regular file owned by this user");
+                const auto rollbackPath = uniqueManagedDiskPath(snapshotsDir, "pre-restore");
+                createFlatSnapshot(config, rollbackPath);
+                const auto diskDirectory = managedDisksDirectory(root, name);
+                const auto restoredOverlay = uniqueManagedDiskPath(diskDirectory, "restored");
+                const auto overlay = nexa::hypervisor::createVirtualDiskOverlay(
+                    snapshotPath.string(), "qcow2", restoredOverlay.string());
+                if (!overlay.success) {
+                    std::error_code ignored; fs::remove(rollbackPath, ignored);
+                    throw std::runtime_error(overlay.message);
+                }
+                VmConfig updated = config;
+                updated.diskImagePath = restoredOverlay.string();
+                updated.diskImageFormat = "qcow2";
+                updated.diskBytes = getDiskVirtualSize(snapshotPath.string());
+                if (!writeConfig(root / (name + ".nvm"), updated)) {
+                    std::error_code ignored; fs::remove(restoredOverlay, ignored); fs::remove(rollbackPath, ignored);
+                    throw std::runtime_error("Could not persist restored disk; previous active disk remains unchanged");
+                }
+                std::cout << "Restored disk from snapshot: " << snapshotPath
+                          << "\nNew active overlay: " << restoredOverlay
+                          << "\nAutomatic pre-restore recovery snapshot: " << rollbackPath << '\n';
+                return 0;
+            }
+        }
+
         if ((command == "start" || command == "status" || command == "pause" ||
              command == "resume" || command == "shutdown" || command == "stop" || command == "console") &&
             argc == 3 && validName(argv[2])) {
@@ -711,6 +863,9 @@ int main(int argc, char** argv) {
             return 0;
         }
 #else
+        if (command == "resize" || command == "disk-info" || command == "flatten" ||
+            command == "snapshot" || command == "snapshots" || command == "restore")
+            throw std::runtime_error("Real disk storage management is currently supported on Linux only");
         if ((command == "start" || command == "status" || command == "pause" ||
              command == "resume" || command == "shutdown" || command == "stop" || command == "console") && argc == 3)
             throw std::runtime_error("Background VM service and monitor controls are currently supported on Linux only");
