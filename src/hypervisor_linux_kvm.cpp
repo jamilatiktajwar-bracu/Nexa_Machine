@@ -114,6 +114,7 @@ bool validConfig(const VmConfig& c, std::string& reason) {
         if (ec || !regular) { reason="Boot image does not exist, is inaccessible, or is not a regular file"; return false; }
     }
     if (!c.diskImagePath.empty()) {
+        if (c.diskImageFormat != "qcow2" && c.diskImageFormat != "raw") { reason="Disk image format must be qcow2 or raw"; return false; }
         if (c.diskImagePath.find(',') != std::string::npos) { reason="Disk image path cannot contain commas with the current QEMU drive syntax"; return false; }
         ec.clear();
         const bool regular = std::filesystem::is_regular_file(c.diskImagePath, ec);
@@ -174,7 +175,7 @@ public:
         else args.insert(args.end(), {"-serial", "none"});
         if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
         else if (!c.diskImagePath.empty()) { args.insert(args.end(), {"-boot", "order=c"}); }
-        if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=qcow2,if=virtio"}); }
+        if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format="+c.diskImageFormat+",if=virtio"}); }
         if (!c.cloudInitSeedPath.empty()) {
             args.insert(args.end(), {"-drive", "file=" + c.cloudInitSeedPath + ",format=raw,if=virtio,readonly=on"});
         }
