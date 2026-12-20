@@ -13,10 +13,15 @@ has not yet been verified on a KVM-capable host in this project.
 - QEMU executable discovery and /dev/kvm access check.
 - Safe argument-vector process launch (no shell), vCPU/RAM validation, ISO and
   QCOW2 disk file checks, and no silent TCG fallback.
-- Headless mode with QEMU monitor disabled; guest console/serial management is
-  not implemented yet.
-- Basic lifecycle controls: launch, SIGSTOP/SIGCONT pause/resume, termination,
-  and process exit observation.
+- Headless QEMU with a Unix-socket HMP monitor and serial output log.
+- Monitor-backed pause/resume and guest ACPI powerdown request; force-stop remains
+  available for teardown. When no monitor socket is configured, process signals
+  remain the fallback for the in-process backend.
+- Linux CLI background supervisor commands: start, status, pause, resume,
+  shutdown, and stop. Serial output is written to the VM's `.serial.log` file.
+- Foreground `run` mode also exposes an interactive monitor command prompt.
+- Process exit observation remains owned by the supervisor process; the monitor
+  socket is used for control and is not itself a durable process identity.
 - Unit tests validate configuration failures, disk argument validation, and
   non-Linux factory behavior. These are not guest boot or full process-lifecycle
   integration tests.
