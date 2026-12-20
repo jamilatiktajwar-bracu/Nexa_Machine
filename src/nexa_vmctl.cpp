@@ -108,7 +108,7 @@ void usage() {
         "  nexa-vm list\n"
         "  nexa-vm show NAME\n"
         "  nexa-vm delete NAME\n"
-        "  nexa-vm run NAME   (foreground; press Enter to stop QEMU)\n"
+        "  nexa-vm run NAME   (foreground interactive monitor session)\n"
         "Environment: NEXA_VM_HOME overrides the VM data directory.\n";
 }
 }
@@ -194,14 +194,30 @@ int main(int argc, char** argv) {
             }
             auto backend = nexa::hypervisor::createLinuxKvmBackend();
             if (!backend) throw std::runtime_error("Linux KVM backend is unavailable on this platform");
+            config.monitorSocketPath = (root / (config.name + ".monitor")).string();
+            config.serialLogPath = (root / (config.name + ".serial.log")).string();
             const auto started = backend->start(config);
             if (!started.success) throw std::runtime_error(started.message);
-            std::cout << "QEMU started. Press Enter to request stop.\n";
+            std::cout << "QEMU started. Commands: status, pause, resume, shutdown, stop\\n";
             std::string line;
-            std::getline(std::cin, line);
+            while (std::cout << "nexa-vm> " && std::getline(std::cin, line)) {
+                if (line == "status") {
+                    std::cout << "State: " << static_cast<int>(backend->state()) << '\\n';
+                } else if (line == "pause") {
+                    const auto result = backend->pause(); std::cout << result.message << '\\n';
+                } else if (line == "resume") {
+                    const auto result = backend->resume(); std::cout << result.message << '\\n';
+                } else if (line == "shutdown") {
+                    const auto result = backend->requestShutdown(); std::cout << result.message << '\\n';
+                } else if (line == "stop" || line == "quit") {
+                    break;
+                } else if (!line.empty()) {
+                    std::cout << "Unknown command. Use status, pause, resume, shutdown, or stop.\\n";
+                }
+            }
             const auto stopped = backend->stop();
             if (!stopped.success) throw std::runtime_error(stopped.message);
-            std::cout << stopped.message << '\n';
+            std::cout << stopped.message << '\\n';
             return 0;
         }
         usage();
