@@ -99,6 +99,12 @@ bool validConfig(const VmConfig& c, std::string& reason) {
     if (!c.serialPtyPathFile.empty() && c.qemuLogPath.empty()) {
         reason="A QEMU log path is required when requesting a serial PTY"; return false;
     }
+    if (c.sshHostForwardPort != 0 && c.diskImagePath.empty()) {
+        reason="SSH host forwarding requires a bootable guest disk image"; return false;
+    }
+    if (!c.cloudInitSeedPath.empty() && c.diskImagePath.empty()) {
+        reason="A cloud-init seed requires a bootable guest disk image"; return false;
+    }
     if (c.bootImagePath.empty() && c.diskImagePath.empty()) { reason="Specify a boot ISO or virtual disk image"; return false; }
     // Use error_code overloads: malformed paths and permission failures must
     // become ordinary validation errors, never filesystem exceptions.
@@ -112,6 +118,12 @@ bool validConfig(const VmConfig& c, std::string& reason) {
         ec.clear();
         const bool regular = std::filesystem::is_regular_file(c.diskImagePath, ec);
         if (ec || !regular) { reason="Disk image does not exist, is inaccessible, or is not a regular file"; return false; }
+    }
+    if (!c.cloudInitSeedPath.empty()) {
+        if (c.cloudInitSeedPath.find(',') != std::string::npos) { reason="Cloud-init seed path cannot contain commas with the current QEMU drive syntax"; return false; }
+        ec.clear();
+        const bool regular = std::filesystem::is_regular_file(c.cloudInitSeedPath, ec);
+        if (ec || !regular) { reason="Cloud-init seed image does not exist or is not a regular file"; return false; }
     }
     return true;
 }
@@ -162,7 +174,15 @@ public:
         else args.insert(args.end(), {"-serial", "none"});
         if (!c.bootImagePath.empty()) { args.insert(args.end(),{"-boot","order=d","-cdrom",c.bootImagePath}); }
         if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=qcow2,if=virtio"}); }
-        args.insert(args.end(),{"-nic","user,model=virtio-net-pci"});
+        if (!c.cloudInitSeedPath.empty()) {
+            args.insert(args.end(), {"-drive", "file=" + c.cloudInitSeedPath + ",format=raw,if=virtio,media=cdrom,readonly=on"});
+        }
+        std::string network = "user,model=virtio-net-pci";
+        if (c.sshHostForwardPort != 0) {
+            network += ",hostfwd=tcp:127.0.0.1:" +
+                std::to_string(static_cast<unsigned>(c.sshHostForwardPort)) + "-:22";
+        }
+        args.insert(args.end(), {"-nic", network});
         std::vector<char*> argv; argv.reserve(args.size()+1);
         for (auto& a:args) argv.push_back(a.data());
         argv.push_back(nullptr);
