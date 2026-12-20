@@ -57,7 +57,7 @@ OperationResult monitorCommand(const std::string& path, const char* command) {
     char greeting[512]{};
     (void)::recv(fd, greeting, sizeof(greeting) - 1, 0); // consume the HMP greeting/prompt first
     std::string request(command);
-    request.push_back('\\n');
+    request.push_back('\n');
     const auto sent = ::send(fd, request.data(), request.size(), MSG_NOSIGNAL);
     if (sent != static_cast<ssize_t>(request.size())) {
         const std::string message = std::string("QEMU monitor command failed: ") + std::strerror(errno);
