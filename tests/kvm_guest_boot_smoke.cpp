@@ -50,7 +50,8 @@ int runSshProbe(const std::string& key, const std::string& port, const std::stri
     if (child == 0) {
         const int nullfd = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
         if (nullfd >= 0) {
-            (void)::dup2(nullfd, STDOUT_FILENO);
+            // Keep successful guest health output visible in the CI log while
+            // suppressing repeated SSH connection-refused messages during boot.
             (void)::dup2(nullfd, STDERR_FILENO);
             ::close(nullfd);
         }
