@@ -146,6 +146,61 @@ PYTHON
         std::filesystem::perms::owner_read | std::filesystem::perms::owner_write | std::filesystem::perms::owner_exec);
     ::setenv("NEXA_QEMU_SYSTEM", fakeQemu.c_str(), 1);
     ::setenv("NEXA_FAKE_QEMU_ARGS_LOG", argsLog.c_str(), 1);
+
+    const auto fakeQemuImg = temp / "fake-qemu-img";
+    const auto qemuImgArgsLog = temp / "qemu-img.args";
+    {
+        std::ofstream script(fakeQemuImg);
+        script << R"PY(#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+with open(os.environ["NEXA_FAKE_QEMU_IMG_ARGS_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\n")
+if not args:
+    sys.exit(2)
+command = args[0]
+if command == "create":
+    destination = args[-1] if "-b" in args else args[-2]
+    pathlib.Path(destination).touch()
+elif command == "convert":
+    pathlib.Path(args[-1]).touch()
+elif command == "resize":
+    pass
+elif command == "info":
+    print(json.dumps({"filename": args[-1], "format": "qcow2", "virtual-size": 4096}))
+else:
+    sys.exit(2)
+)PY";
+    }
+    std::filesystem::permissions(fakeQemuImg,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write | std::filesystem::perms::owner_exec);
+    ::setenv("NEXA_QEMU_IMG", fakeQemuImg.c_str(), 1);
+    ::setenv("NEXA_FAKE_QEMU_IMG_ARGS_LOG", qemuImgArgsLog.c_str(), 1);
+    const auto rawDisk = temp / "raw-disk.img";
+    const auto overlayDisk = temp / "overlay-disk.qcow2";
+    const auto flatDisk = temp / "flat-disk.qcow2";
+    assert(createVirtualDiskImage(rawDisk.string(), 1024 * 1024, "raw").success);
+    assert(std::filesystem::exists(rawDisk));
+    assert(!createVirtualDiskImage(rawDisk.string(), 1024, "raw").success);
+    assert(createVirtualDiskOverlay(rawDisk.string(), "raw", overlayDisk.string()).success);
+    assert(std::filesystem::exists(overlayDisk));
+    assert(!createVirtualDiskOverlay((temp / "missing.img").string(), "raw",
+                                     (temp / "missing-overlay.qcow2").string()).success);
+    assert(!createVirtualDiskOverlay(rawDisk.string(), "vdi",
+                                     (temp / "invalid-overlay.qcow2").string()).success);
+    assert(resizeVirtualDiskImage(overlayDisk.string(), 8192, "qcow2").success);
+    assert(!resizeVirtualDiskImage(overlayDisk.string(), 8192, "vdi").success);
+    assert(flattenVirtualDiskImage(overlayDisk.string(), "qcow2", flatDisk.string()).success);
+    assert(std::filesystem::exists(flatDisk));
+    const auto imageInfo = inspectVirtualDiskImage(overlayDisk.string());
+    assert(imageInfo.success && imageInfo.message.find("\"virtual-size\"") != std::string::npos);
+    std::ifstream qemuImgArgsInput(qemuImgArgsLog);
+    const std::string qemuImgArgs((std::istreambuf_iterator<char>(qemuImgArgsInput)), std::istreambuf_iterator<char>());
+    assert(qemuImgArgs.find("\"-F\", \"raw\"") != std::string::npos);
+    assert(qemuImgArgs.find("\"resize\"") != std::string::npos);
+    assert(qemuImgArgs.find("\"convert\"") != std::string::npos);
+    assert(qemuImgArgs.find("\"--backing-chain\"") != std::string::npos);
+
     auto lifecycle = createLinuxKvmBackend();
     VmConfig live;
     live.name = "lifecycle-test";
@@ -183,6 +238,8 @@ PYTHON
     assert(lifecycle->state() == RuntimeState::Stopped);
     ::unsetenv("NEXA_QEMU_SYSTEM");
     ::unsetenv("NEXA_FAKE_QEMU_ARGS_LOG");
+    ::unsetenv("NEXA_QEMU_IMG");
+    ::unsetenv("NEXA_FAKE_QEMU_IMG_ARGS_LOG");
     std::error_code cleanup;
     std::filesystem::remove_all(temp, cleanup);
     std::cout<<"Hypervisor backend validation and lifecycle tests passed\n";
