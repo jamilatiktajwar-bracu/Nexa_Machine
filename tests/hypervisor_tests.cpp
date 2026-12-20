@@ -32,6 +32,11 @@ int main() {
     assert(!result.success);
     assert(result.message.find("VM name")!=std::string::npos);
     bad.name="testvm";
+    bad.sshHostForwardPort=2222;
+    result=backend->start(bad);
+    assert(!result.success);
+    assert(result.message.find("SSH host forwarding")!=std::string::npos);
+    bad.sshHostForwardPort=0;
     bad.vcpuCount=0;
     result=backend->start(bad);
     assert(!result.success);
@@ -79,6 +84,13 @@ int main() {
     { std::ofstream iso(fakeIso); iso << "test"; }
     { std::ofstream disk(fakeDisk); disk << "fake qcow2"; }
     { std::ofstream seed(fakeSeed); seed << "fake cloud-init seed"; }
+    VmConfig missingSeed;
+    missingSeed.name = "missing-seed";
+    missingSeed.diskImagePath = fakeDisk.string();
+    missingSeed.cloudInitSeedPath = (temp / "absent-seed.iso").string();
+    auto missingSeedResult = createLinuxKvmBackend()->start(missingSeed);
+    assert(!missingSeedResult.success);
+    assert(missingSeedResult.message.find("Cloud-init seed image") != std::string::npos);
     {
         std::ofstream script(fakeQemu);
         script << R"SH(#!/bin/sh
