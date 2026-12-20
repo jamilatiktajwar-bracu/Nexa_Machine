@@ -144,6 +144,8 @@ void usage() {
         "  nexa-vm list\n"
         "  nexa-vm show NAME\n"
         "  nexa-vm delete NAME\n"
+        "  nexa-vm start NAME\n"
+        "  nexa-vm status NAME | pause NAME | resume NAME | shutdown NAME | stop NAME\n"
         "  nexa-vm run NAME   (foreground interactive monitor session)\n"
         "Environment: NEXA_VM_HOME overrides the VM data directory.\n";
 }
