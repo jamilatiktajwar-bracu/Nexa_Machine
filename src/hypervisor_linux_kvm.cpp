@@ -350,6 +350,21 @@ bool supportedDiskFormat(const std::string& format) {
     return format == "raw" || format == "qcow2";
 }
 
+bool extractVirtualSize(const std::string& json, std::uint64_t& size) {
+    const auto key = json.find("\"virtual-size\"");
+    if (key == std::string::npos) return false;
+    const auto colon = json.find(':', key);
+    if (colon == std::string::npos) return false;
+    auto begin = colon + 1;
+    while (begin < json.size() && (json[begin] == ' ' || json[begin] == '\t' ||
+           json[begin] == '\r' || json[begin] == '\n')) ++begin;
+    auto end = begin;
+    while (end < json.size() && json[end] >= '0' && json[end] <= '9') ++end;
+    if (end == begin) return false;
+    const auto parsed = std::from_chars(json.data() + begin, json.data() + end, size);
+    return parsed.ec == std::errc{} && parsed.ptr == json.data() + end && size > 0;
+}
+
 bool resolveDiskPath(const std::string& path, bool mustExist,
                      std::string& absolutePath, std::string& error) {
     if (path.empty()) { error = "Disk image path must not be empty"; return false; }
@@ -457,8 +472,15 @@ OperationResult resizeVirtualDiskImage(const std::string& path, std::uint64_t ne
     if (!supportedDiskFormat(format)) return OperationResult::failure("Disk format must be raw or qcow2");
     std::string absolute, error;
     if (!resolveDiskPath(path, true, absolute, error)) return OperationResult::failure(error);
-    // qemu-img does not shrink unless the explicit --shrink option is supplied;
-    // Nexa never passes that option, so this API is grow-only.
+    const auto currentInfo = runQemuImg({"info", "--output=json", absolute}, true);
+    if (!currentInfo.success) return qemuImgFailure("Cannot inspect disk before resize", currentInfo);
+    std::uint64_t currentSize = 0;
+    if (!extractVirtualSize(currentInfo.output, currentSize))
+        return OperationResult::failure("qemu-img info did not report a valid current virtual-size");
+    if (newSizeBytes <= currentSize)
+        return OperationResult::failure("Disk resize is grow-only; requested size must exceed current virtual-size");
+    // qemu-img also requires its explicit --shrink option to reduce capacity;
+    // Nexa never supplies that option.
     const auto execution = runQemuImg({"resize", "-f", format, absolute,
                                        std::to_string(newSizeBytes) + "B"}, false);
     if (!execution.success) return qemuImgFailure("Virtual disk resize failed (shrinking is unsupported)", execution);
