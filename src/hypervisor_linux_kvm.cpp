@@ -176,7 +176,7 @@ public:
         else if (!c.diskImagePath.empty()) { args.insert(args.end(), {"-boot", "order=c"}); }
         if (!c.diskImagePath.empty()) { args.insert(args.end(),{"-drive","file="+c.diskImagePath+",format=qcow2,if=virtio"}); }
         if (!c.cloudInitSeedPath.empty()) {
-            args.insert(args.end(), {"-drive", "file=" + c.cloudInitSeedPath + ",format=raw,if=virtio,media=cdrom,readonly=on"});
+            args.insert(args.end(), {"-drive", "file=" + c.cloudInitSeedPath + ",format=raw,if=virtio,readonly=on"});
         }
         std::string network = "user,model=virtio-net-pci";
         if (c.sshHostForwardPort != 0) {
