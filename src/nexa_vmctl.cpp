@@ -133,8 +133,8 @@ std::string sendMonitorCommand(const std::string& path, const std::string& comma
         const std::string error = std::strerror(errno); ::close(fd); throw std::runtime_error("Cannot send monitor command: " + error);
     }
     char buffer[1024]{}; const auto count = ::recv(fd, buffer, sizeof(buffer) - 1, 0); ::close(fd);
-    if (count < 0) throw std::runtime_error(std::string("Monitor response failed: ") + std::strerror(errno));
-    return count ? std::string(buffer, static_cast<std::size_t>(count)) : "Command sent";
+    if (count < 0 && command != "quit") throw std::runtime_error(std::string("Monitor response failed: ") + std::strerror(errno));
+    return count > 0 ? std::string(buffer, static_cast<std::size_t>(count)) : (command == "quit" ? "VM stop requested" : "Command sent");
 }
 #endif
 void usage() {
