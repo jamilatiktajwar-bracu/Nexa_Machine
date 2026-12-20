@@ -339,28 +339,177 @@ private:
     mutable pid_t pid_{-1};
     mutable RuntimeState state_{RuntimeState::Stopped};
 };
-OperationResult createVirtualDiskImage(const std::string& path, std::uint64_t sizeBytes, const std::string& format) {
-    if (path.empty()) return OperationResult::failure("Disk image path must not be empty");
-    if (sizeBytes == 0) return OperationResult::failure("Disk image size must be greater than zero");
-    if (format != "raw" && format != "qcow2") return OperationResult::failure("Disk format must be raw or qcow2");
+namespace {
+struct QemuImgExecution {
+    bool success{false};
+    std::string output;
+    std::string error;
+};
+
+bool supportedDiskFormat(const std::string& format) {
+    return format == "raw" || format == "qcow2";
+}
+
+bool resolveDiskPath(const std::string& path, bool mustExist,
+                     std::string& absolutePath, std::string& error) {
+    if (path.empty()) { error = "Disk image path must not be empty"; return false; }
+    if (path.find(',') != std::string::npos) {
+        error = "Disk image paths cannot contain commas with Nexa's QEMU drive syntax";
+        return false;
+    }
     std::error_code ec;
-    if (std::filesystem::exists(path, ec) || ec) return OperationResult::failure("Refusing to overwrite an existing or inaccessible disk image path");
+    const auto absolute = std::filesystem::absolute(path, ec);
+    if (ec) { error = "Cannot resolve disk image path: " + ec.message(); return false; }
+    absolutePath = absolute.lexically_normal().string();
+    struct stat st{};
+    if (::lstat(absolutePath.c_str(), &st) == 0) {
+        if (!S_ISREG(st.st_mode)) {
+            error = "Disk image path must be a regular file, not a symlink or special file";
+            return false;
+        }
+        if (!mustExist) {
+            error = "Refusing to overwrite an existing disk image path";
+            return false;
+        }
+        return true;
+    }
+    if (errno != ENOENT) {
+        error = "Cannot inspect disk image path: " + std::string(std::strerror(errno));
+        return false;
+    }
+    if (mustExist) { error = "Disk image does not exist"; return false; }
+    return true;
+}
+
+QemuImgExecution runQemuImg(const std::vector<std::string>& arguments, bool captureOutput) {
     const char* configured = std::getenv("NEXA_QEMU_IMG");
-    std::string tool = configured && *configured ? configured : "qemu-img";
+    const std::string tool = configured && *configured ? configured : "qemu-img";
+    int pipefd[2]{-1, -1};
+    if (captureOutput && ::pipe(pipefd) != 0)
+        return {false, {}, std::string("Cannot create qemu-img output pipe: ") + std::strerror(errno)};
     const pid_t child = ::fork();
-    if (child < 0) return OperationResult::failure(std::string("fork failed: ") + std::strerror(errno));
+    if (child < 0) {
+        if (captureOutput) { ::close(pipefd[0]); ::close(pipefd[1]); }
+        return {false, {}, std::string("Cannot start qemu-img: ") + std::strerror(errno)};
+    }
     if (child == 0) {
-        ::execlp(tool.c_str(), tool.c_str(), "create", "-f", format.c_str(), path.c_str(),
-                 (std::to_string(sizeBytes) + "B").c_str(), static_cast<char*>(nullptr));
+        if (captureOutput) {
+            ::close(pipefd[0]);
+            if (::dup2(pipefd[1], STDOUT_FILENO) < 0) _exit(126);
+            ::close(pipefd[1]);
+        }
+        std::vector<std::string> args;
+        args.reserve(arguments.size() + 1);
+        args.push_back(tool);
+        args.insert(args.end(), arguments.begin(), arguments.end());
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (auto& arg : args) argv.push_back(arg.data());
+        argv.push_back(nullptr);
+        ::execvp(tool.c_str(), argv.data());
         _exit(127);
+    }
+
+    std::string output;
+    if (captureOutput) {
+        ::close(pipefd[1]);
+        char buffer[4096];
+        for (;;) {
+            const auto count = ::read(pipefd[0], buffer, sizeof(buffer));
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) break;
+            if (output.size() < 1024 * 1024) {
+                const auto room = 1024 * 1024 - output.size();
+                output.append(buffer, std::min<std::size_t>(room, static_cast<std::size_t>(count)));
+            }
+        }
+        ::close(pipefd[0]);
     }
     int status = 0;
     pid_t waited;
     do { waited = ::waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
-    if (waited < 0) return OperationResult::failure(std::string("waitpid failed: ") + std::strerror(errno));
+    if (waited < 0)
+        return {false, std::move(output), std::string("Cannot collect qemu-img result: ") + std::strerror(errno)};
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-        return OperationResult::failure("qemu-img failed to create the virtual disk");
+        return {false, std::move(output), "qemu-img exited unsuccessfully (status " +
+            std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status)) + ")"};
+    return {true, std::move(output), {}};
+}
+
+OperationResult qemuImgFailure(const char* operation, const QemuImgExecution& execution) {
+    return OperationResult::failure(std::string(operation) + ": " + execution.error);
+}
+}
+
+OperationResult createVirtualDiskImage(const std::string& path, std::uint64_t sizeBytes, const std::string& format) {
+    if (sizeBytes == 0) return OperationResult::failure("Disk image size must be greater than zero");
+    if (!supportedDiskFormat(format)) return OperationResult::failure("Disk format must be raw or qcow2");
+    std::string absolute, error;
+    if (!resolveDiskPath(path, false, absolute, error)) return OperationResult::failure(error);
+    const auto execution = runQemuImg({"create", "-f", format, absolute, std::to_string(sizeBytes) + "B"}, false);
+    if (!execution.success) {
+        std::error_code cleanup;
+        std::filesystem::remove(absolute, cleanup);
+        return qemuImgFailure("Virtual disk creation failed", execution);
+    }
     return OperationResult::ok("Virtual disk image created");
+}
+
+OperationResult resizeVirtualDiskImage(const std::string& path, std::uint64_t newSizeBytes,
+                                       const std::string& format) {
+    if (newSizeBytes == 0) return OperationResult::failure("New virtual disk size must be greater than zero");
+    if (!supportedDiskFormat(format)) return OperationResult::failure("Disk format must be raw or qcow2");
+    std::string absolute, error;
+    if (!resolveDiskPath(path, true, absolute, error)) return OperationResult::failure(error);
+    // qemu-img does not shrink unless the explicit --shrink option is supplied;
+    // Nexa never passes that option, so this API is grow-only.
+    const auto execution = runQemuImg({"resize", "-f", format, absolute,
+                                       std::to_string(newSizeBytes) + "B"}, false);
+    if (!execution.success) return qemuImgFailure("Virtual disk resize failed (shrinking is unsupported)", execution);
+    return OperationResult::ok("Virtual disk expanded; guest partition/filesystem expansion may still be required");
+}
+
+OperationResult createVirtualDiskOverlay(const std::string& backingPath, const std::string& backingFormat,
+                                         const std::string& overlayPath) {
+    if (!supportedDiskFormat(backingFormat))
+        return OperationResult::failure("Backing disk format must be raw or qcow2");
+    std::string backing, output, error;
+    if (!resolveDiskPath(backingPath, true, backing, error)) return OperationResult::failure("Invalid backing image: " + error);
+    if (!resolveDiskPath(overlayPath, false, output, error)) return OperationResult::failure("Invalid overlay path: " + error);
+    if (backing == output) return OperationResult::failure("Overlay and backing image paths must differ");
+    const auto execution = runQemuImg({"create", "-f", "qcow2", "-F", backingFormat,
+                                       "-b", backing, output}, false);
+    if (!execution.success) {
+        std::error_code cleanup;
+        std::filesystem::remove(output, cleanup);
+        return qemuImgFailure("QCOW2 overlay creation failed", execution);
+    }
+    return OperationResult::ok("Writable QCOW2 overlay created with an immutable backing relationship");
+}
+
+OperationResult flattenVirtualDiskImage(const std::string& sourcePath, const std::string& sourceFormat,
+                                        const std::string& destinationPath) {
+    if (!supportedDiskFormat(sourceFormat))
+        return OperationResult::failure("Source disk format must be raw or qcow2");
+    std::string source, destination, error;
+    if (!resolveDiskPath(sourcePath, true, source, error)) return OperationResult::failure("Invalid source image: " + error);
+    if (!resolveDiskPath(destinationPath, false, destination, error)) return OperationResult::failure("Invalid destination path: " + error);
+    if (source == destination) return OperationResult::failure("Flatten source and destination paths must differ");
+    const auto execution = runQemuImg({"convert", "-f", sourceFormat, "-O", "qcow2", source, destination}, false);
+    if (!execution.success) {
+        std::error_code cleanup;
+        std::filesystem::remove(destination, cleanup);
+        return qemuImgFailure("Disk flatten/convert failed", execution);
+    }
+    return OperationResult::ok("Standalone QCOW2 image created; source backing chain was not modified");
+}
+
+OperationResult inspectVirtualDiskImage(const std::string& path) {
+    std::string absolute, error;
+    if (!resolveDiskPath(path, true, absolute, error)) return OperationResult::failure(error);
+    const auto execution = runQemuImg({"info", "--backing-chain", "--output=json", absolute}, true);
+    if (!execution.success) return qemuImgFailure("Disk image inspection failed", execution);
+    return OperationResult::ok(std::move(execution.output));
 }
 std::unique_ptr<Backend> createLinuxKvmBackend(){return std::make_unique<LinuxKvmBackend>();}
 } // namespace nexa::hypervisor
@@ -369,6 +518,18 @@ namespace nexa::hypervisor {
 std::unique_ptr<Backend> createLinuxKvmBackend(){return nullptr;}
 OperationResult createVirtualDiskImage(const std::string&, std::uint64_t, const std::string&) {
     return OperationResult::failure("Virtual disk creation through qemu-img is currently supported on Linux only");
+}
+OperationResult resizeVirtualDiskImage(const std::string&, std::uint64_t, const std::string&) {
+    return OperationResult::failure("Virtual disk resize through qemu-img is currently supported on Linux only");
+}
+OperationResult createVirtualDiskOverlay(const std::string&, const std::string&, const std::string&) {
+    return OperationResult::failure("Virtual disk overlays through qemu-img are currently supported on Linux only");
+}
+OperationResult flattenVirtualDiskImage(const std::string&, const std::string&, const std::string&) {
+    return OperationResult::failure("Virtual disk flattening through qemu-img is currently supported on Linux only");
+}
+OperationResult inspectVirtualDiskImage(const std::string&) {
+    return OperationResult::failure("Virtual disk inspection through qemu-img is currently supported on Linux only");
 }
 }
 #endif
