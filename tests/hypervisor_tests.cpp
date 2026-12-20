@@ -190,6 +190,10 @@ else:
                                      (temp / "invalid-overlay.qcow2").string()).success);
     assert(resizeVirtualDiskImage(overlayDisk.string(), 8192, "qcow2").success);
     assert(!resizeVirtualDiskImage(overlayDisk.string(), 8192, "vdi").success);
+    assert(!resizeVirtualDiskImage(overlayDisk.string(), 4096, "qcow2").success);
+    const auto rawDiskSymlink = temp / "raw-disk-link.img";
+    std::filesystem::create_symlink(rawDisk, rawDiskSymlink);
+    assert(!inspectVirtualDiskImage(rawDiskSymlink.string()).success);
     assert(flattenVirtualDiskImage(overlayDisk.string(), "qcow2", flatDisk.string()).success);
     assert(std::filesystem::exists(flatDisk));
     const auto imageInfo = inspectVirtualDiskImage(overlayDisk.string());
