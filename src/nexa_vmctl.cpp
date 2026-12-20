@@ -274,7 +274,13 @@ int runSerialConsole(const fs::path& root, const std::string& name) {
     const bool hasTerminal = ::isatty(STDIN_FILENO) && ::tcgetattr(STDIN_FILENO, &saved) == 0;
     if (hasTerminal) {
         termios raw = saved;
-        ::cfmakeraw(&raw);
+        raw.c_iflag &= static_cast<tcflag_t>(~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON));
+        raw.c_oflag &= static_cast<tcflag_t>(~OPOST);
+        raw.c_lflag &= static_cast<tcflag_t>(~(ECHO | ECHONL | ICANON | ISIG | IEXTEN));
+        raw.c_cflag &= static_cast<tcflag_t>(~(CSIZE | PARENB));
+        raw.c_cflag |= CS8;
+        raw.c_cc[VMIN] = 1;
+        raw.c_cc[VTIME] = 0;
         (void)::tcsetattr(STDIN_FILENO, TCSANOW, &raw);
     }
     std::cout << "Connected to " << path << ". Press Ctrl+] to disconnect.\n";
@@ -304,6 +310,7 @@ int runSerialConsole(const fs::path& root, const std::string& name) {
             if (count <= 0) { done = true; }
             else (void)::write(STDOUT_FILENO, buffer, static_cast<std::size_t>(count));
         }
+        if (descriptors[0].revents & (POLLHUP | POLLERR | POLLNVAL)) done = true;
         if (descriptors[1].revents & (POLLHUP | POLLERR | POLLNVAL)) done = true;
     }
     if (hasTerminal) (void)::tcsetattr(STDIN_FILENO, TCSANOW, &saved);
