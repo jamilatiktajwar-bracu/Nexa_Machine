@@ -12,7 +12,9 @@ has not yet been verified on a KVM-capable host in this project.
 - Platform-neutral backend contract and Linux QEMU/KVM implementation.
 - QEMU executable discovery and `/dev/kvm` access check.
 - Safe argument-vector process launch (no shell), vCPU/RAM validation, ISO and
-  QCOW2 disk file checks, and no silent TCG fallback.
+  disk file checks, explicit `qcow2`/`raw` disk-format selection, and no silent
+  TCG fallback. VM definitions default to QCOW2; raw images can be selected
+  explicitly and the chosen format is passed to QEMU rather than assumed.
 - QEMU Unix-socket HMP monitor for pause/resume/guest ACPI powerdown. Monitor
   requests now require a greeting and a command response; no-reply timeouts fail.
 - Interactive serial PTY support: QEMU is started with `-serial pty`, the
