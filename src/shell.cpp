@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <sstream>
 #include <stdexcept>
+#include <limits>
 namespace nexa {
 std::string NexaShell::resolvePath(const std::string& path) const {
     if(path.empty()) return currentDirectory_;
@@ -39,7 +40,7 @@ std::string NexaShell::execute(const std::string& line) {
     }
     lastActivity_=now;
     try {
-        if(command=="help") return "help | whoami | logout | useradd USER PASSWORD | login USER PASSWORD | passwd [USER] PASSWORD | unlock USER | groupadd GROUP | usermod -g GROUP USER | usermod -aG GROUP USER | usermod -rG GROUP USER | groups [USER] | chgrp GROUP PATH | chmod MODE PATH | chown USER PATH | pwd | cd DIR | ls [DIR] | cat PATH | touch PATH | mkdir PATH | write PATH TEXT | rm PATH | run PATH | ps | nice PID PRIORITY | limit PID INSTRUCTIONS | memlimit PID PAGES | oomstat | oomreap | aging TICKS | quantum INSTRUCTIONS | timer TICKS | sched | syncstat | memstat | swapfile HOST_PATH | signal PID TERM|KILL|STOP|CONT|USR1|USR2 | kill PID | reap PID | savefs HOST_PATH | loadfs HOST_PATH";
+        if(command=="help") return "help | whoami | logout | useradd USER PASSWORD | login USER PASSWORD | passwd [USER] PASSWORD | unlock USER | groupadd GROUP | usermod -g GROUP USER | usermod -aG GROUP USER | usermod -rG GROUP USER | groups [USER] | chgrp GROUP PATH | chmod MODE PATH | chown USER PATH | pwd | cd DIR | ls [DIR] | cat PATH | touch PATH | mkdir PATH | write PATH TEXT | rm PATH | run PATH | ps | nice PID PRIORITY | limit PID INSTRUCTIONS | memlimit PID PAGES | oomstat | oomreap | aging TICKS | quantum INSTRUCTIONS | timer TICKS | sched | schedstat [PID] | syncstat | memstat | swapfile HOST_PATH | signal PID TERM|KILL|STOP|CONT|USR1|USR2 | kill PID | reap PID | savefs HOST_PATH | loadfs HOST_PATH";
         if(command=="whoami") return security_.loggedIn()?security_.currentUser():"(not logged in)";
         if(command=="logout") { security_.logout(); currentDirectory_="/"; return "session closed"; }
         if(!security_.loggedIn() && command!="login") return "session locked; login first";
@@ -260,6 +261,31 @@ std::string NexaShell::execute(const std::string& line) {
         }
         if(command=="syncstat") return kernel_.syncDiagnostics();
         if(command=="shmstat") { std::string out; for(const auto& seg:kernel_.sharedMemoryInfo()) out+="id="+std::to_string(seg.id)+" size="+std::to_string(seg.size)+" attachments="+std::to_string(seg.attachments)+"\n"; return out.empty()?"no shared-memory segments":out; }
+        if(command=="schedstat") {
+            const auto processes=kernel_.processes();
+            const auto format=[](const ProcessInfo& p) {
+                return "pid="+std::to_string(p.pid)+" name="+p.name+
+                    " dispatches="+std::to_string(p.dispatchCount)+
+                    " cpu_ticks="+std::to_string(p.ticks)+
+                    " ready_wait_total="+std::to_string(p.totalReadyWaitTicks)+
+                    " ready_wait_current="+std::to_string(p.readyWaitTicks)+
+                    " ready_wait_max="+std::to_string(p.maxReadyWaitTicks);
+            };
+            std::string pidText; input>>pidText;
+            if(pidText.empty()) {
+                std::string out;
+                for(const auto& p:processes) out+=format(p)+"\\n";
+                return out.empty()?"no processes":out;
+            }
+            std::size_t used=0;
+            std::uint64_t pid=0;
+            try { pid=std::stoull(pidText,&used); }
+            catch(const std::exception&) { return "usage: schedstat [PID]"; }
+            if(used!=pidText.size()||pid>std::numeric_limits<std::uint32_t>::max())
+                return "usage: schedstat [PID]";
+            for(const auto& p:processes) if(p.pid==pid) return format(p);
+            return "unknown process";
+        }
         if(command=="sched") {
             return "policy=fixed-priority-round-robin quantum="+std::to_string(kernel_.timeQuantum())+
                 " ticks="+std::to_string(kernel_.systemTicks())+

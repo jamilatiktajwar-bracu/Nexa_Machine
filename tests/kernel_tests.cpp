@@ -42,6 +42,51 @@ int main() {
     try{schedulingKernel.setPriority(peerPid,8);}catch(const std::invalid_argument&){invalidPriority=true;}
     CHECK(invalidPriority);
 
+    nexa::NexaKernel accountingKernel(512);
+    const auto accountingFirstPid=accountingKernel.spawn("accounting-first",looping);
+    const auto accountingSecondPid=accountingKernel.spawn("accounting-second",looping);
+    accountingKernel.setTimeQuantum(2);
+    CHECK(accountingKernel.scheduleOne());
+    auto accountingProcesses=accountingKernel.processes();
+    auto accountingFirst=std::find_if(accountingProcesses.begin(),accountingProcesses.end(),
+        [&](const auto& p){return p.pid==accountingFirstPid;});
+    auto accountingSecond=std::find_if(accountingProcesses.begin(),accountingProcesses.end(),
+        [&](const auto& p){return p.pid==accountingSecondPid;});
+    CHECK(accountingFirst!=accountingProcesses.end()&&accountingFirst->dispatchCount==1);
+    CHECK(accountingFirst->totalReadyWaitTicks==0&&accountingFirst->readyWaitTicks==0);
+    CHECK(accountingSecond!=accountingProcesses.end()&&accountingSecond->dispatchCount==0);
+    CHECK(accountingSecond->totalReadyWaitTicks==2&&accountingSecond->readyWaitTicks==2);
+    CHECK(accountingSecond->maxReadyWaitTicks==2);
+
+    CHECK(accountingKernel.scheduleOne());
+    accountingProcesses=accountingKernel.processes();
+    accountingFirst=std::find_if(accountingProcesses.begin(),accountingProcesses.end(),
+        [&](const auto& p){return p.pid==accountingFirstPid;});
+    accountingSecond=std::find_if(accountingProcesses.begin(),accountingProcesses.end(),
+        [&](const auto& p){return p.pid==accountingSecondPid;});
+    CHECK(accountingFirst!=accountingProcesses.end()&&accountingFirst->totalReadyWaitTicks==2);
+    CHECK(accountingFirst->readyWaitTicks==2&&accountingFirst->maxReadyWaitTicks==2);
+    CHECK(accountingSecond!=accountingProcesses.end()&&accountingSecond->dispatchCount==1);
+    CHECK(accountingSecond->totalReadyWaitTicks==2&&accountingSecond->readyWaitTicks==0);
+
+    CHECK(accountingKernel.scheduleOne());
+    accountingProcesses=accountingKernel.processes();
+    accountingSecond=std::find_if(accountingProcesses.begin(),accountingProcesses.end(),
+        [&](const auto& p){return p.pid==accountingSecondPid;});
+    CHECK(accountingSecond!=accountingProcesses.end()&&accountingSecond->dispatchCount==1);
+    CHECK(accountingSecond->totalReadyWaitTicks==4&&accountingSecond->readyWaitTicks==2);
+    CHECK(accountingSecond->maxReadyWaitTicks==2);
+    nexa::NexaShell accountingShell(accountingKernel);
+    const auto secondAccountingReport=accountingShell.execute("schedstat "+std::to_string(accountingSecondPid));
+    CHECK(secondAccountingReport.find("dispatches=1")!=std::string::npos);
+    CHECK(secondAccountingReport.find("ready_wait_total=4")!=std::string::npos);
+    CHECK(secondAccountingReport.find("ready_wait_current=2")!=std::string::npos);
+    CHECK(secondAccountingReport.find("ready_wait_max=2")!=std::string::npos);
+    const auto allAccountingReport=accountingShell.execute("schedstat");
+    CHECK(allAccountingReport.find("accounting-first")!=std::string::npos);
+    CHECK(allAccountingReport.find("accounting-second")!=std::string::npos);
+    CHECK(accountingShell.execute("schedstat invalid")=="usage: schedstat [PID]");
+
     nexa::NexaKernel budgetKernel(512);
     const auto budgetPid=budgetKernel.spawn("bounded-loop",looping);
     budgetKernel.setTimeQuantum(3);

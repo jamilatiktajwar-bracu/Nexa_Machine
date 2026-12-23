@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased] — Cross-platform recovery, memory observability and CI hardening
+## [Unreleased] — Scheduler observability, recovery and cross-platform CI hardening
+- Added per-process scheduler dispatch counts, cumulative Ready wait ticks, and maximum continuous Ready wait accounting.
+- Added `schedstat [PID]` to inspect scheduler statistics for one process or the full process table.
+- Added deterministic round-robin regression coverage for accounting, dispatch resets, and shell output.
 - Added per-address-space page-fault counters and exposed combined data/executable fault totals in `ProcessInfo` and the `ps` command.
 - Added regression checks for demand-page and swap-in accounting, including the initial zero-fault process snapshot.
 - Remove duplicate mobile/signing job declarations from the CI workflow and standardize iOS PKCS#12 secret names across CI and release workflows.
