@@ -240,7 +240,7 @@ std::string NexaShell::execute(const std::string& line) {
                     " virtual_pages="+std::to_string(p.virtualPages)+
                     " swapped_pages="+std::to_string(p.swappedPages)+
                     " page_faults="+std::to_string(p.pageFaults)+
-                    " memlimit="+(p.memoryPageLimit?std::to_string(p.memoryPageLimit):"unlimited")+"\\n";
+                    " memlimit="+(p.memoryPageLimit?std::to_string(p.memoryPageLimit):"unlimited")+"\n";
             }
             return out;
         }
