@@ -40,7 +40,7 @@ def main() -> int:
     workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
 
     agp_match = re.search(
-        r'id\("com\\.android\\.application"\)\\s+version\\s+"(\\d+\\.\\d+\\.\\d+)"',
+        r'id\("com\.android\.application"\)\s+version\s+"(\d+\.\d+\.\d+)"',
         android_text,
     )
     if not agp_match:
@@ -48,7 +48,7 @@ def main() -> int:
         return 1
 
     gradle_versions = set(
-        re.findall(r"gradle-(\\d+\\.\\d+(?:\\.\\d+)?)-bin\\.zip", workflow_text)
+        re.findall(r"gradle-(\d+\.\d+(?:\.\d+)?)-bin\.zip", workflow_text)
     )
     if len(gradle_versions) != 1:
         print(
