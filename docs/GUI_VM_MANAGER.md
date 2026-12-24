@@ -1,6 +1,12 @@
 # Nexa Desktop VM Manager
 
-The optional Qt 6 desktop frontend now includes a basic profile-aware workflow.
+The optional Qt 6 desktop frontend includes a profile-aware workflow and a live VM dashboard.
+
+## Live VM dashboard
+- **Execution:** reports Running, Halted, or Ready / Paused, the current program counter, program length, total executed instructions, and A/B registers.
+- **Guest CPU throughput:** samples completed guest instructions per second over host wall-clock intervals. This is a throughput metric for the simulated guest, not host CPU utilization.
+- **Stack:** reports the current VM stack depth.
+- **RAM contents:** counts non-zero bytes and shows the count relative to configured RAM capacity. This is a content indicator only; zero-valued bytes may still be in use, so it is not an allocator/free-memory measurement.
 
 ## Build
 ```sh

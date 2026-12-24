@@ -1,6 +1,12 @@
 # Nexa Machine
 
-> **Development status (2026-12-24):** The repository contains Nexa OS 2.35 per-process memory ranking, 2.34 scheduler accounting, 2.33 page-fault accounting, 2.32 recovery telemetry, and 2.31 guarded allocation recovery. Platform work is in progress; do not treat a successful core compile as proof of signed, installable platform releases. The current validation checklist is in [Release validation](docs/RELEASE_VALIDATION.md).
+> **Development status (2026-12-24):** The repository contains Nexa OS 2.36 live Qt VM telemetry, Nexa OS 2.35 per-process memory ranking, 2.34 scheduler accounting, 2.33 page-fault accounting, 2.32 recovery telemetry, and 2.31 guarded allocation recovery. Platform work is in progress; do not treat a successful core compile as proof of signed, installable platform releases. The current validation checklist is in [Release validation](docs/RELEASE_VALIDATION.md).
+
+# Nexa OS 2.36 — Live desktop VM telemetry
+
+- Added a live Qt dashboard for VM execution state, program counter, instruction count, registers, stack depth, and observed guest instructions per second.
+- Added a RAM content indicator that reports non-zero bytes separately from configured capacity; it does not misrepresent zero-filled bytes as free memory or claim allocator-level usage.
+- Updated the desktop VM manager guide and CMake project/package version to 2.36.0.
 
 # Nexa OS 2.35 — Per-process memory ranking
 

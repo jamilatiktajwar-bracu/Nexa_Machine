@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased] — Kernel memory and scheduler observability, recovery and cross-platform CI hardening
+## [Unreleased] — Kernel observability, desktop telemetry, recovery and cross-platform CI hardening
+- Added a live Qt VM dashboard with execution state, program counter, instruction count, registers, stack depth, and sampled guest instruction throughput.
+- Added a clearly labeled non-zero RAM byte content indicator; it is not presented as allocator usage.
+- Bumped the CMake project/package version to 2.36.0.
 - Added `memtop [COUNT]`, a deterministic resident-memory ranking for processes with resident/virtual pages, swapped pages, page faults, and memory limits.
 - Added regression coverage for process memory ordering, output limits, and argument validation.
 - Bumped the CMake project/package version to 2.35.0.
