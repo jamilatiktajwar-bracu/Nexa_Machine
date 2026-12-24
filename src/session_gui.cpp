@@ -19,6 +19,7 @@
 #include <QDateTime>
 #include <QGroupBox>
 #include <QTableWidget>
+#include <QAbstractItemView>
 #include <QHeaderView>
 #include <QDir>
 #include <filesystem>
@@ -74,7 +75,7 @@ public:
   status_=new QLabel("Ready");root->addWidget(status_);
   timer_.setInterval(15);connect(&timer_,&QTimer::timeout,this,[this]{tick();});
   connect(start,&QPushButton::clicked,this,[this]{try{if(!loaded_){manager_.loadAssembly(id_,editor_->toPlainText().toStdString());loaded_=true;}manager_.start(id_);autoRun_=true;timer_.start();status_->setText("Running");}catch(const std::exception&e){error(e.what());}});
-  connect(pause,&QPushButton::clicked,this,[this]{try{autoRun_=false;timer_.stop();manager_.pause(id_);status_->setText("Paused");}catch(const std::exception&e){error(e.what());}});
+  connect(pause,&QPushButton::clicked,this,[this]{try{controlPause();}catch(const std::exception&e){error(e.what());}});
   connect(resume,&QPushButton::clicked,this,[this]{try{manager_.resume(id_);autoRun_=true;timer_.start();status_->setText("Resumed");}catch(const std::exception&e){error(e.what());}});
   connect(step,&QPushButton::clicked,this,[this]{try{if(!loaded_){manager_.loadAssembly(id_,editor_->toPlainText().toStdString());loaded_=true;}std::ostringstream capture;auto*old=std::cout.rdbuf(capture.rdbuf());try{manager_.step(id_);}catch(...){std::cout.rdbuf(old);throw;}std::cout.rdbuf(old);if(!capture.str().empty())output_->append(QString::fromStdString(capture.str()));refresh();}catch(const std::exception&e){error(e.what());}});
   connect(reset,&QPushButton::clicked,this,[this]{try{autoRun_=false;timer_.stop();manager_.reset(id_);loaded_=true;output_->clear();refresh();status_->setText("Reset");}catch(const std::exception&e){error(e.what());}});
@@ -92,7 +93,35 @@ public:
   connect(&persistenceTimer_,&QTimer::timeout,this,[this]{try{persistSession();}catch(const std::exception&e){status_->setText(QString("Workspace autosave warning: %1").arg(e.what()));}});
   persistenceTimer_.start();
  }
- ~SessionPage() override {timer_.stop();persistenceTimer_.stop();try{for(auto&[id,d]:disks_)d.disk->flush();persistSession();}catch(...){}}
+ ~SessionPage() override {timer_.stop();persistenceTimer_.stop();try{for(auto&[id,d]:disks_)d.disk->flush();persistSession();}catch(...){ }}
+ const QString& displayName() const noexcept { return name_; }
+ SessionInfo overviewInfo() const {
+  auto info=manager_.info(id_);
+  if(autoRun_&&info.state==SessionState::Paused)info.state=SessionState::Running;
+  return info;
+ }
+ std::size_t attachedDiskCount() const noexcept { return disks_.size(); }
+ std::size_t attachedDiskCapacityBytes() const noexcept { std::size_t total=0;for(const auto&[device,disk]:disks_)total+=disk.disk->size();return total; }
+ void controlStart() {
+  if(!loaded_){manager_.loadAssembly(id_,editor_->toPlainText().toStdString());loaded_=true;}
+  const auto state=manager_.info(id_).state;
+  if(state==SessionState::Ready)manager_.start(id_);
+  else if(state==SessionState::Paused)manager_.resume(id_);
+  else if(state!=SessionState::Running)throw std::logic_error("Reset the stopped, halted, or faulted session before starting it");
+  autoRun_=true;timer_.start();status_->setText("Running");
+ }
+ void controlPause() {
+  const auto state=manager_.info(id_).state;
+  if(state==SessionState::Running)manager_.pause(id_);
+  else if(state!=SessionState::Paused)throw std::logic_error("Only a running session can be paused");
+  autoRun_=false;timer_.stop();status_->setText("Paused");
+ }
+ void controlStop() {
+  autoRun_=false;timer_.stop();manager_.stop(id_);refresh();status_->setText("Stopped — reset before restarting");
+ }
+ void controlReset() {
+  autoRun_=false;timer_.stop();manager_.reset(id_);output_->clear();refresh();status_->setText("Reset");
+ }
 private:
  std::filesystem::path sessionDirectory()const{auto safe=name_;safe.replace(QChar('/'),QChar('_'));safe.replace(QChar('\\'),QChar('_'));return WorkspacePaths::discover().root/"sessions"/safe.toStdString();}
  void restoreSession(){try{auto dir=sessionDirectory();std::filesystem::path generation;auto valid=[&](const std::filesystem::path&candidate){try{std::ifstream m(candidate/"manifest.txt");std::string magic,kind;int version=0;m>>magic>>version;if(!m||magic!="NEXA_SESSION"||version!=1)return false;std::map<std::string,std::pair<uintmax_t,uint64_t>>expected;while(m>>kind){if(kind!="FILE")return false;std::string name;uintmax_t size;uint64_t hash;m>>std::quoted(name)>>size>>hash;if(!m||(name!="session.vm"&&name!="session.asm"&&name!="devices.txt")||expected.contains(name))return false;expected.emplace(name,std::make_pair(size,hash));}if(expected.size()!=3)return false;for(const auto&[name,meta]:expected){auto file=candidate/name;if(!std::filesystem::exists(file)||std::filesystem::file_size(file)!=meta.first||fileChecksum(file)!=meta.second)return false;}return true;}catch(...){return false;}};std::ifstream pointer(dir/"CURRENT");std::string current;if(pointer>>current&&current.rfind("generation-",0)==0){auto candidate=dir/current;if(valid(candidate))generation=candidate;}if(std::filesystem::exists(dir)){std::vector<std::filesystem::path>candidates;for(const auto&e:std::filesystem::directory_iterator(dir))if(e.is_directory()&&e.path().filename().string().rfind("generation-",0)==0)candidates.push_back(e.path());std::sort(candidates.rbegin(),candidates.rend());for(const auto&candidate:candidates)if(valid(candidate)){generation=candidate;break;}}if(!generation.empty()){manager_.loadSnapshot(id_,(generation/"session.vm").string());loaded_=true;std::ifstream source(generation/"session.asm");std::ostringstream sourceText;sourceText<<source.rdbuf();editor_->setPlainText(QString::fromStdString(sourceText.str()));std::ifstream devices(generation/"devices.txt");uint32_t device;std::size_t capacity;std::string path;while(devices>>device>>capacity>>std::quoted(path)){if(!std::filesystem::exists(path))continue;auto disk=std::make_unique<VirtualDisk>(path,capacity);disk->load();disks_.emplace(device,DiskEntry{std::move(disk),QString::fromStdString(path)});}status_->setText("Session recovered from verified generation");}else{auto state=dir/"session.vm";if(std::filesystem::exists(state)){manager_.loadSnapshot(id_,state.string());loaded_=true;}auto source=dir/"session.asm";if(std::filesystem::exists(source)){std::ifstream in(source);std::ostringstream text;text<<in.rdbuf();editor_->setPlainText(QString::fromStdString(text.str()));}auto devices=dir/"devices.txt";if(std::filesystem::exists(devices)){std::ifstream in(devices);uint32_t device;std::size_t capacity;std::string path;while(in>>device>>capacity>>std::quoted(path)){if(!std::filesystem::exists(path))continue;auto disk=std::make_unique<VirtualDisk>(path,capacity);disk->load();disks_.emplace(device,DiskEntry{std::move(disk),QString::fromStdString(path)});}}status_->setText("Session restored from legacy workspace");}refreshDisks();refresh();}catch(const std::exception&e){status_->setText(QString("Session recovery warning: %1").arg(e.what()));}}
@@ -113,8 +142,80 @@ private:
 SessionWorkspace::SessionWorkspace(QWidget*parent):QWidget(parent){
  auto*layout=new QVBoxLayout(this);auto*bar=new QHBoxLayout;auto*tabs=new QTabWidget;
  auto*add=new QPushButton("New VM session");auto*remove=new QPushButton("Close session");
- bar->addWidget(add);bar->addWidget(remove);bar->addStretch();layout->addLayout(bar);layout->addWidget(tabs);
+ bar->addWidget(add);bar->addWidget(remove);bar->addStretch();layout->addLayout(bar);
+
+ auto*center=new QGroupBox("VM control center");auto*centerLayout=new QVBoxLayout(center);
+ auto*summary=new QLabel("No VM sessions");auto*alert=new QLabel;
+ centerLayout->addWidget(summary);centerLayout->addWidget(alert);
+ auto*overview=new QTableWidget(0,7);
+ overview->setHorizontalHeaderLabels({"VM session","State","PC","Instructions","RAM capacity","Disk devices","Disk capacity"});
+ overview->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+ overview->verticalHeader()->setVisible(false);
+ overview->setSelectionBehavior(QAbstractItemView::SelectRows);
+ overview->setSelectionMode(QAbstractItemView::SingleSelection);
+ overview->setEditTriggers(QAbstractItemView::NoEditTriggers);
+ overview->setMinimumHeight(125);overview->setMaximumHeight(205);
+ centerLayout->addWidget(overview);
+ auto*actions=new QHBoxLayout;
+ auto*startButton=new QPushButton("Start / Resume");
+ auto*pauseButton=new QPushButton("Pause");
+ auto*stopButton=new QPushButton("Stop");
+ auto*resetButton=new QPushButton("Reset");
+ actions->addWidget(startButton);actions->addWidget(pauseButton);actions->addWidget(stopButton);actions->addWidget(resetButton);actions->addStretch();
+ centerLayout->addLayout(actions);layout->addWidget(center);layout->addWidget(tabs,1);
+
  auto createNamed=[tabs](const QString&name){tabs->addTab(new SessionPage(name),name);tabs->setCurrentIndex(tabs->count()-1);};
+ auto findPage=[tabs](const QString&name)->SessionPage*{
+  for(int i=0;i<tabs->count();++i){auto*page=static_cast<SessionPage*>(tabs->widget(i));if(page->displayName()==name)return page;}
+  return nullptr;
+ };
+ auto refreshOverview=std::make_shared<std::function<void()>>();
+ *refreshOverview=[tabs,overview,summary,alert]{
+  int running=0,paused=0,halted=0,faulted=0,stopped=0;std::size_t totalRam=0,totalDisk=0;
+  overview->setRowCount(tabs->count());
+  for(int row=0;row<tabs->count();++row){
+   auto*page=static_cast<SessionPage*>(tabs->widget(row));
+   const auto info=page->overviewInfo();
+   QString state;
+   switch(info.state){
+    case SessionState::Ready:state="Ready";break;
+    case SessionState::Running:state="Running";++running;break;
+    case SessionState::Paused:state="Paused";++paused;break;
+    case SessionState::Stopped:state="Stopped";++stopped;break;
+    case SessionState::Halted:state="Halted";++halted;break;
+    case SessionState::Faulted:state="Faulted";++faulted;break;
+   }
+   totalRam+=info.ramBytes;totalDisk+=page->attachedDiskCapacityBytes();
+   const QString values[]={page->displayName(),state,QString::number(info.pc),QString::number(info.instructions),
+    QString::number(static_cast<double>(info.ramBytes)/1024.0,'f',1)+" KiB",
+    QString::number(page->attachedDiskCount()),
+    QString::number(static_cast<double>(page->attachedDiskCapacityBytes())/(1024.0*1024.0),'f',1)+" MiB"};
+   for(int col=0;col<7;++col)overview->setItem(row,col,new QTableWidgetItem(values[col]));
+  }
+  summary->setText(QString("%1 session(s)  |  %2 running  |  %3 paused  |  %4 halted  |  %5 stopped  |  RAM capacity %6 KiB  |  disk capacity %7 MiB")
+   .arg(tabs->count()).arg(running).arg(paused).arg(halted).arg(stopped)
+   .arg(QString::number(static_cast<double>(totalRam)/1024.0,'f',1))
+   .arg(QString::number(static_cast<double>(totalDisk)/(1024.0*1024.0),'f',1)));
+  if(faulted>0){alert->setText(QString("FAULT ALERT: %1 VM session(s) faulted. Select a session and inspect its console before resetting.").arg(faulted));alert->setStyleSheet("color: #b00020; font-weight: bold;");}
+  else{alert->clear();alert->setStyleSheet(QString());}
+  if(tabs->currentIndex()>=0)overview->setCurrentCell(tabs->currentIndex(),0);
+ };
+ auto invokeSelected=[this,overview,findPage,refreshOverview](auto action){
+  const int row=overview->currentRow();
+  if(row<0){QMessageBox::information(this,"VM control center","Select a VM session first.");return;}
+  auto*item=overview->item(row,0);auto*page=item?findPage(item->text()):nullptr;
+  if(!page){QMessageBox::warning(this,"VM control center","The selected VM session is no longer available.");return;}
+  try{action(*page);(*refreshOverview)();}
+  catch(const std::exception&e){QMessageBox::warning(this,"VM control center",QString::fromStdString(e.what()));}
+ };
+ connect(startButton,&QPushButton::clicked,this,[invokeSelected]{invokeSelected([](SessionPage&page){page.controlStart();});});
+ connect(pauseButton,&QPushButton::clicked,this,[invokeSelected]{invokeSelected([](SessionPage&page){page.controlPause();});});
+ connect(stopButton,&QPushButton::clicked,this,[invokeSelected]{invokeSelected([](SessionPage&page){page.controlStop();});});
+ connect(resetButton,&QPushButton::clicked,this,[invokeSelected]{invokeSelected([](SessionPage&page){page.controlReset();});});
+ connect(overview,&QTableWidget::cellClicked,this,[tabs](int row,int){if(row>=0&&row<tabs->count())tabs->setCurrentIndex(row);});
+ connect(tabs,&QTabWidget::currentChanged,this,[refreshOverview](int){(*refreshOverview)();});
+ auto*poll=new QTimer(this);poll->setInterval(500);connect(poll,&QTimer::timeout,this,[refreshOverview]{(*refreshOverview)();});poll->start();
+
  auto nextId=std::make_shared<int>(1);auto sessionsRoot=WorkspacePaths::discover().root/"sessions";std::vector<std::string> savedNames;
  if(std::filesystem::exists(sessionsRoot)){for(const auto&entry:std::filesystem::directory_iterator(sessionsRoot)){
   if(!entry.is_directory())continue;auto name=entry.path().filename().string();
@@ -126,6 +227,7 @@ SessionWorkspace::SessionWorkspace(QWidget*parent):QWidget(parent){
  }
  if(savedNames.empty())createNamed("VM 1");
  connect(add,&QPushButton::clicked,this,[createNamed,nextId]{createNamed(QString("VM %1").arg((*nextId)++));});
- connect(remove,&QPushButton::clicked,this,[tabs]{if(tabs->count()){auto*w=tabs->currentWidget();tabs->removeTab(tabs->currentIndex());w->deleteLater();}});
+ connect(remove,&QPushButton::clicked,this,[tabs,refreshOverview]{if(tabs->count()){auto*w=tabs->currentWidget();tabs->removeTab(tabs->currentIndex());w->deleteLater();(*refreshOverview)();}});
+ (*refreshOverview)();
 }
 }

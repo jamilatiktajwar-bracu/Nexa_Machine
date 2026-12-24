@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.35.0] - 2026-12-24
+- Added a live Qt multi-session VM control center with per-session start/resume, pause, stop, and reset actions.
+- Added an automatically refreshed session overview comparing program counters, instruction counts, RAM capacity, attached disk count, and disk capacity.
+- Added a prominent fault alert that identifies how many sessions need inspection.
+
 ## [Unreleased] — Cross-platform recovery, memory observability and CI hardening
 - Added per-address-space page-fault counters and exposed combined data/executable fault totals in `ProcessInfo` and the `ps` command.
 - Added regression checks for demand-page and swap-in accounting, including the initial zero-fault process snapshot.

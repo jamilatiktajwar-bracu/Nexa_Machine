@@ -30,3 +30,10 @@ Snapshots capture VM state, not the virtual disk image. Disk images and profile 
 Workspace is discovered through `NEXA_HOME` or the default `~/.nexa` (Windows uses the user profile home).
 
 See [platform architecture and mobile roadmap](PLATFORM_ARCHITECTURE.md) for the shared-core design and future native frontends.
+
+
+## Multi-session VM control center
+
+The Multi-session workspace includes a shared overview above the VM tabs. It refreshes automatically and reports each session's lifecycle state, program counter, executed instruction count, configured RAM capacity, attached disk count, and total attached disk capacity. Aggregate capacity totals help compare sessions; they are configured capacities, not live memory-allocation or disk-usage measurements.
+
+Select a row to activate its VM tab, then use **Start / Resume**, **Pause**, **Stop**, or **Reset** to control that session. Faulted sessions trigger a visible workspace alert; inspect the selected session's console before resetting it. Existing per-tab controls remain available.

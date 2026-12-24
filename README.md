@@ -342,7 +342,7 @@ The reusable static target `nexa_vm_core` now contains the VM, assembler, cooper
 
 ## Multi-session desktop workspace
 
-When Qt 6 Widgets is available, the desktop app exposes a **Multi-session workspace** tab alongside the profile-based VM. Create independent VM tabs, edit and run guest assembly, step/pause/resume/reset each session, and manage each session's own disk devices. Disk attach/detach/flush and VM-plus-disk checkpoint file operations use a cooperative GUI task queue. The existing profile workflow remains available in its original tab.
+When Qt 6 Widgets is available, the desktop app exposes a **Multi-session workspace** tab alongside the profile-based VM. The workspace now includes a live VM control center with a session table, selected-session Start/Resume, Pause, Stop, and Reset actions, RAM/disk-capacity comparisons, and fault alerts. Each VM tab retains its own editor, execution controls, disk devices, and persistence. Disk attach/detach/flush and VM-plus-disk checkpoint operations use a cooperative GUI task queue. The existing profile workflow remains available in its original tab.
 
 The macOS CI job builds the SwiftUI iOS simulator app and runs an XCTest background/terminate/relaunch recovery test; this is simulator verification, not a signed iOS archive or App Store submission. The Linux job builds the Android JNI/Compose debug APK and runs emulator lifecycle recovery checks. The desktop matrix configures Qt6 and tests/package stages on Linux, Windows and macOS. Actual outcomes remain tied to the latest CI run.
 
