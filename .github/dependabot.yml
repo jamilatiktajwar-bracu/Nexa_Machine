@@ -26,6 +26,7 @@ updates:
       - dependency-name: "com.android.application"
         update-types:
           - "version-update:semver-major"
+          - "version-update:semver-minor"
       - dependency-name: "org.jetbrains.kotlin.android"
         update-types:
           - "version-update:semver-major"
