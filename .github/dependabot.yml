@@ -19,3 +19,13 @@ updates:
       android-gradle:
         patterns:
           - "*"
+    # Major Android build-tool upgrades need a coordinated Gradle/AGP/Kotlin
+    # compatibility change and a successful Android CI run before automation
+    # can propose them as routine dependency updates.
+    ignore:
+      - dependency-name: "com.android.application"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "org.jetbrains.kotlin.android"
+        update-types:
+          - "version-update:semver-major"
