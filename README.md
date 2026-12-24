@@ -1,6 +1,6 @@
 # Nexa Machine
 
-> **Development status (2026-12-01):** The repository contains Nexa OS 2.33 per-process page-fault accounting, 2.32 recovery telemetry, and 2.31 guarded allocation recovery. Platform work is in progress; do not treat a successful core compile as proof of signed, installable platform releases. The current validation checklist is in [Release validation](docs/RELEASE_VALIDATION.md).
+> **Development status (2026-12-01):** The repository contains Nexa OS 2.34 per-process scheduler accounting, 2.33 page-fault accounting, 2.32 recovery telemetry, and 2.31 guarded allocation recovery. Platform work is in progress; do not treat a successful core compile as proof of signed, installable platform releases. The current validation checklist is in [Release validation](docs/RELEASE_VALIDATION.md).
 
 # Nexa OS 2.34 — Per-process scheduler accounting
 

@@ -274,7 +274,7 @@ std::string NexaShell::execute(const std::string& line) {
             std::string pidText; input>>pidText;
             if(pidText.empty()) {
                 std::string out;
-                for(const auto& p:processes) out+=format(p)+"\\n";
+                for(const auto& p:processes) out+=format(p)+"\n";
                 return out.empty()?"no processes":out;
             }
             std::size_t used=0;
