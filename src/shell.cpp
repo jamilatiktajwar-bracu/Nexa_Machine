@@ -40,7 +40,7 @@ std::string NexaShell::execute(const std::string& line) {
     }
     lastActivity_=now;
     try {
-        if(command=="help") return "help | whoami | logout | useradd USER PASSWORD | login USER PASSWORD | passwd [USER] PASSWORD | unlock USER | groupadd GROUP | usermod -g GROUP USER | usermod -aG GROUP USER | usermod -rG GROUP USER | groups [USER] | chgrp GROUP PATH | chmod MODE PATH | chown USER PATH | pwd | cd DIR | ls [DIR] | cat PATH | touch PATH | mkdir PATH | write PATH TEXT | rm PATH | run PATH | ps | nice PID PRIORITY | limit PID INSTRUCTIONS | memlimit PID PAGES | oomstat | oomreap | aging TICKS | quantum INSTRUCTIONS | timer TICKS | sched | schedstat [PID] | syncstat | memstat | swapfile HOST_PATH | signal PID TERM|KILL|STOP|CONT|USR1|USR2 | kill PID | reap PID | savefs HOST_PATH | loadfs HOST_PATH";
+        if(command=="help") return "help | whoami | logout | useradd USER PASSWORD | login USER PASSWORD | passwd [USER] PASSWORD | unlock USER | groupadd GROUP | usermod -g GROUP USER | usermod -aG GROUP USER | usermod -rG GROUP USER | groups [USER] | chgrp GROUP PATH | chmod MODE PATH | chown USER PATH | pwd | cd DIR | ls [DIR] | cat PATH | touch PATH | mkdir PATH | write PATH TEXT | rm PATH | run PATH | ps | nice PID PRIORITY | limit PID INSTRUCTIONS | memlimit PID PAGES | memtop [COUNT] | oomstat | oomreap | aging TICKS | quantum INSTRUCTIONS | timer TICKS | sched | schedstat [PID] | syncstat | memstat | swapfile HOST_PATH | signal PID TERM|KILL|STOP|CONT|USR1|USR2 | kill PID | reap PID | savefs HOST_PATH | loadfs HOST_PATH";
         if(command=="whoami") return security_.loggedIn()?security_.currentUser():"(not logged in)";
         if(command=="logout") { security_.logout(); currentDirectory_="/"; return "session closed"; }
         if(!security_.loggedIn() && command!="login") return "session locked; login first";
@@ -211,6 +211,38 @@ std::string NexaShell::execute(const std::string& line) {
                 " recovery_successes="+std::to_string(mm.allocationRecoverySuccesses())+
                 " recovery_failures="+std::to_string(mm.allocationRecoveryFailures())+
                 " swap_backend="+(mm.swapFilePath().empty()?"memory":"disk");
+        }
+        if(command=="memtop") {
+            std::size_t limit=10;
+            std::string countText; input>>countText;
+            if(!countText.empty()) {
+                std::size_t used=0;
+                std::uint64_t parsed=0;
+                try { parsed=std::stoull(countText,&used); }
+                catch(const std::exception&) { return "usage: memtop [COUNT 1-100]"; }
+                if(used!=countText.size()||parsed==0||parsed>100)
+                    return "usage: memtop [COUNT 1-100]";
+                limit=static_cast<std::size_t>(parsed);
+            }
+            auto processes=kernel_.processes();
+            std::sort(processes.begin(),processes.end(),[](const ProcessInfo& left,const ProcessInfo& right) {
+                if(left.residentBytes!=right.residentBytes) return left.residentBytes>right.residentBytes;
+                return left.pid<right.pid;
+            });
+            if(processes.empty()) return "no processes";
+            std::string out;
+            const auto count=std::min(limit,processes.size());
+            for(std::size_t index=0;index<count;++index) {
+                const auto& p=processes[index];
+                out+="pid="+std::to_string(p.pid)+" name="+p.name+
+                    " resident="+std::to_string(p.residentBytes)+"B"+
+                    " resident_pages="+std::to_string(p.residentPages)+
+                    " virtual_pages="+std::to_string(p.virtualPages)+
+                    " swapped_pages="+std::to_string(p.swappedPages)+
+                    " page_faults="+std::to_string(p.pageFaults)+
+                    " memlimit="+(p.memoryPageLimit?std::to_string(p.memoryPageLimit):"unlimited")+"\\n";
+            }
+            return out;
         }
         if(command=="memstat") {
             const auto& mm=kernel_.memoryManager();

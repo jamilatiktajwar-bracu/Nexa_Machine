@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased] — Scheduler observability, recovery and cross-platform CI hardening
+## [Unreleased] — Kernel memory and scheduler observability, recovery and cross-platform CI hardening
+- Added `memtop [COUNT]`, a deterministic resident-memory ranking for processes with resident/virtual pages, swapped pages, page faults, and memory limits.
+- Added regression coverage for process memory ordering, output limits, and argument validation.
+- Bumped the CMake project/package version to 2.35.0.
 - Added per-process scheduler dispatch counts, cumulative Ready wait ticks, and maximum continuous Ready wait accounting.
 - Added `schedstat [PID]` to inspect scheduler statistics for one process or the full process table.
 - Added deterministic round-robin regression coverage for accounting, dispatch resets, and shell output.

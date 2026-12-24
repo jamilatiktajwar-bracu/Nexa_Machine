@@ -87,6 +87,40 @@ int main() {
     CHECK(allAccountingReport.find("accounting-second")!=std::string::npos);
     CHECK(accountingShell.execute("schedstat invalid")=="usage: schedstat [PID]");
 
+    nexa::NexaKernel memoryRankingKernel(512);
+    const nexa::Executable smallMemoryProgram{0,{
+        {nexa::Opcode::LoadImmediate,0x11},{nexa::Opcode::Store,10},
+        {nexa::Opcode::LoadImmediate,0x22},{nexa::Opcode::Store,11},
+        {nexa::Opcode::Halt,0}}};
+    const nexa::Executable largeMemoryProgram{0,{
+        {nexa::Opcode::LoadImmediate,0x11},{nexa::Opcode::Store,10},
+        {nexa::Opcode::LoadImmediate,0x22},{nexa::Opcode::Store,300},
+        {nexa::Opcode::Halt,0}}};
+    const auto smallMemoryPid=memoryRankingKernel.spawn("small-memory",smallMemoryProgram);
+    const auto largeMemoryPid=memoryRankingKernel.spawn("large-memory",largeMemoryProgram);
+    memoryRankingKernel.run(20);
+    auto memoryRankingProcesses=memoryRankingKernel.processes();
+    auto smallMemoryInfo=std::find_if(memoryRankingProcesses.begin(),memoryRankingProcesses.end(),
+        [&](const auto& p){return p.pid==smallMemoryPid;});
+    auto largeMemoryInfo=std::find_if(memoryRankingProcesses.begin(),memoryRankingProcesses.end(),
+        [&](const auto& p){return p.pid==largeMemoryPid;});
+    CHECK(smallMemoryInfo!=memoryRankingProcesses.end()&&largeMemoryInfo!=memoryRankingProcesses.end());
+    CHECK(largeMemoryInfo->residentBytes>smallMemoryInfo->residentBytes);
+    nexa::NexaShell memoryRankingShell(memoryRankingKernel);
+    const auto allMemoryRows=memoryRankingShell.execute("memtop");
+    const auto largeMemoryPosition=allMemoryRows.find("pid="+std::to_string(largeMemoryPid));
+    const auto smallMemoryPosition=allMemoryRows.find("pid="+std::to_string(smallMemoryPid));
+    CHECK(largeMemoryPosition!=std::string::npos&&smallMemoryPosition!=std::string::npos);
+    CHECK(largeMemoryPosition<smallMemoryPosition);
+    CHECK(allMemoryRows.find("resident_pages=")!=std::string::npos);
+    CHECK(allMemoryRows.find("page_faults=")!=std::string::npos);
+    const auto oneMemoryRow=memoryRankingShell.execute("memtop 1");
+    CHECK(oneMemoryRow.find("large-memory")!=std::string::npos);
+    CHECK(oneMemoryRow.find("small-memory")==std::string::npos);
+    CHECK(memoryRankingShell.execute("memtop 0")=="usage: memtop [COUNT 1-100]");
+    CHECK(memoryRankingShell.execute("memtop 101")=="usage: memtop [COUNT 1-100]");
+    CHECK(memoryRankingShell.execute("memtop invalid")=="usage: memtop [COUNT 1-100]");
+
     nexa::NexaKernel budgetKernel(512);
     const auto budgetPid=budgetKernel.spawn("bounded-loop",looping);
     budgetKernel.setTimeQuantum(3);
