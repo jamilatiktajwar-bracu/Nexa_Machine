@@ -8,6 +8,13 @@ The optional Qt 6 desktop frontend includes a profile-aware workflow and a live 
 - **Stack:** reports the current VM stack depth.
 - **RAM contents:** counts non-zero bytes and shows the count relative to configured RAM capacity. This is a content indicator only; zero-valued bytes may still be in use, so it is not an allocator/free-memory measurement.
 
+## Multi-session live telemetry
+Each VM tab in the multi-session workspace has its own live dashboard showing:
+- Session lifecycle state, program counter, program length, and executed instruction count.
+- A/B registers and stack depth.
+- Observed guest instructions per second sampled over host wall-clock intervals (not host CPU utilization).
+- Non-zero RAM byte count relative to configured capacity. This is a memory-content indicator, not allocator or free-memory accounting.
+
 ## Build
 ```sh
 cmake -S . -B build -DNEXA_BUILD_GUI=ON

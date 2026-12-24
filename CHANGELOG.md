@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased] — Kernel observability, desktop telemetry, recovery and cross-platform CI hardening
+## [Unreleased] — Multi-session telemetry, kernel observability, recovery and cross-platform CI hardening
+- Added live per-session telemetry to the multi-session Qt workspace: state, PC, instruction count, registers, stack depth, and sampled guest instruction throughput.
+- Added a per-session non-zero RAM content indicator, explicitly distinguished from allocator usage.
+- Bumped the CMake project/package version to 2.37.0.
 - Added a live Qt VM dashboard with execution state, program counter, instruction count, registers, stack depth, and sampled guest instruction throughput.
 - Added a clearly labeled non-zero RAM byte content indicator; it is not presented as allocator usage.
 - Bumped the CMake project/package version to 2.36.0.
