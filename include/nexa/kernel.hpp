@@ -24,6 +24,9 @@ struct ProcessInfo {
     std::size_t pendingMessageBytes{0};
     std::uint8_t effectivePriority{0};
     std::uint64_t readyWaitTicks{0};
+    std::uint64_t totalReadyWaitTicks{0};
+    std::uint64_t maxReadyWaitTicks{0};
+    std::uint64_t dispatchCount{0};
     std::optional<std::uint8_t> exitCode{};
     std::string terminationReason;
     std::uint64_t instructionBudget{0};

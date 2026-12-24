@@ -1,6 +1,30 @@
 # Nexa Machine
 
-> **Development status (2026-12-01):** The repository contains Nexa OS 2.33 per-process page-fault accounting, 2.32 recovery telemetry, and 2.31 guarded allocation recovery. Platform work is in progress; do not treat a successful core compile as proof of signed, installable platform releases. The current validation checklist is in [Release validation](docs/RELEASE_VALIDATION.md).
+> **Development status (2026-12-24):** The repository contains Nexa OS 2.37 multi-session live telemetry, Nexa OS 2.36 live Qt VM telemetry, Nexa OS 2.35 per-process memory ranking, 2.34 scheduler accounting, 2.33 page-fault accounting, 2.32 recovery telemetry, and 2.31 guarded allocation recovery. Platform work is in progress; do not treat a successful core compile as proof of signed, installable platform releases. The current validation checklist is in [Release validation](docs/RELEASE_VALIDATION.md).
+
+# Nexa OS 2.37 — Multi-session live VM telemetry
+
+- Added per-session execution state, program counter, instruction count, registers, stack depth, and sampled guest instruction throughput to every VM tab.
+- Added a clearly labeled non-zero RAM content indicator per session; it is not allocator usage.
+- Updated the CMake project/package version to 2.37.0.
+
+# Nexa OS 2.36 — Live desktop VM telemetry
+
+- Added a live Qt dashboard for VM execution state, program counter, instruction count, registers, stack depth, and observed guest instructions per second.
+- Added a RAM content indicator that reports non-zero bytes separately from configured capacity; it does not misrepresent zero-filled bytes as free memory or claim allocator-level usage.
+- Updated the desktop VM manager guide and CMake project/package version to 2.36.0.
+
+# Nexa OS 2.35 — Per-process memory ranking
+
+- Added the read-only `memtop [COUNT]` shell command to rank processes by resident memory usage.
+- The report includes resident/virtual pages, swapped pages, page faults, and configured memory limits; ties are ordered by PID for deterministic output.
+- Added regression coverage for memory ranking, row limits, and invalid arguments.
+
+# Nexa OS 2.34 — Per-process scheduler accounting
+
+- `ProcessInfo` retains each process's scheduler dispatch count, cumulative Ready wait ticks, and maximum continuous Ready wait.
+- `schedstat [PID]` reports those counters for one process or the whole process table; `ps` continues to show current Ready wait.
+- Wait accounting is deterministic and based on simulated guest instruction ticks, not host wall-clock time.
 
 # Nexa OS 2.33 — Per-process page-fault accounting
 
@@ -80,7 +104,7 @@ Nexa is being designed around a portable C++20 VM/kernel core, so users can choo
 
 Nexa Machine is an educational C++20 virtual machine and OS-kernel simulator. It is not a hypervisor or a standalone bootable operating system.
 
-**Current kernel feature milestone: Nexa OS 2.33 (per-process page-fault accounting).** The CMake project/package version is 2.34.0; this project version is not a claim that the guest-kernel feature series is also at 2.34. See the current cross-platform frontend/recovery status and release validation checklist.
+**Current kernel feature milestone: Nexa OS 2.35 (per-process memory ranking).** The CMake project/package version is 2.35.0; this project version is not a claim that the guest-kernel feature series is also at 2.34. See the current cross-platform frontend/recovery status and release validation checklist.
 
 Current kernel capabilities include:
 - Isolated guest processes with demand-paged virtual memory, TLB simulation, LRU replacement and optional disk-backed swap.
@@ -96,7 +120,7 @@ Current kernel capabilities include:
 - Kernel-managed shared-memory segments plus guest syscalls 18–21 and 25–27 for read/write or read-only attach, detach, byte and 16-bit atomic read-modify-write through checked descriptors; `shmstat` diagnostics.
 - Administrative process termination/reaping with exit-code and fault-reason reporting, automatic file-handle/mailbox cleanup, memory statistics and swap configuration.
 
-Start with the [Nexa OS 2.21 guide](docs/NEXA_OS_2_21.md) or the [Nexa OS 2.20 guide](docs/NEXA_OS_2_20.md) or the [Nexa OS 2.17 guide](docs/NEXA_OS_2_17.md) or the [Nexa OS 2.16 guide](docs/NEXA_OS_2_15.md) or the [Nexa OS 2.12 guide](docs/NEXA_OS_2_12.md) or the [Nexa OS 2.11 guide](docs/NEXA_OS_2_11.md) or the [Nexa OS 2.10 guide](docs/NEXA_OS_2_10.md) or the [Nexa OS 2.9 guide](docs/NEXA_OS_2_9.md) or review the [project changelog](CHANGELOG.md). The build and test instructions are below. Earlier milestones are kept in this README as a development history.
+Start with the [Nexa OS 2.35 guide](docs/NEXA_OS_2_35.md) or the [Nexa OS 2.34 guide](docs/NEXA_OS_2_34.md) or the [Nexa OS 2.33 guide](docs/NEXA_OS_2_33.md) or the [Nexa OS 2.21 guide](docs/NEXA_OS_2_21.md) or the [Nexa OS 2.20 guide](docs/NEXA_OS_2_20.md) or the [Nexa OS 2.17 guide](docs/NEXA_OS_2_17.md) or the [Nexa OS 2.16 guide](docs/NEXA_OS_2_15.md) or the [Nexa OS 2.12 guide](docs/NEXA_OS_2_12.md) or the [Nexa OS 2.11 guide](docs/NEXA_OS_2_11.md) or the [Nexa OS 2.10 guide](docs/NEXA_OS_2_10.md) or the [Nexa OS 2.9 guide](docs/NEXA_OS_2_9.md) or review the [project changelog](CHANGELOG.md). The build and test instructions are below. Earlier milestones are kept in this README as a development history.
 
 ## Version 1.0 (OS kernel foundation)
 - 8-bit A/B registers, arithmetic, 16-bit RAM addressing

@@ -1,6 +1,18 @@
 # Changelog
 
-## [Unreleased] — Cross-platform recovery, memory observability and CI hardening
+## [Unreleased] — Multi-session telemetry, kernel observability, recovery and cross-platform CI hardening
+- Added live per-session telemetry to the multi-session Qt workspace: state, PC, instruction count, registers, stack depth, and sampled guest instruction throughput.
+- Added a per-session non-zero RAM content indicator, explicitly distinguished from allocator usage.
+- Bumped the CMake project/package version to 2.37.0.
+- Added a live Qt VM dashboard with execution state, program counter, instruction count, registers, stack depth, and sampled guest instruction throughput.
+- Added a clearly labeled non-zero RAM byte content indicator; it is not presented as allocator usage.
+- Bumped the CMake project/package version to 2.36.0.
+- Added `memtop [COUNT]`, a deterministic resident-memory ranking for processes with resident/virtual pages, swapped pages, page faults, and memory limits.
+- Added regression coverage for process memory ordering, output limits, and argument validation.
+- Bumped the CMake project/package version to 2.35.0.
+- Added per-process scheduler dispatch counts, cumulative Ready wait ticks, and maximum continuous Ready wait accounting.
+- Added `schedstat [PID]` to inspect scheduler statistics for one process or the full process table.
+- Added deterministic round-robin regression coverage for accounting, dispatch resets, and shell output.
 - Added per-address-space page-fault counters and exposed combined data/executable fault totals in `ProcessInfo` and the `ps` command.
 - Added regression checks for demand-page and swap-in accounting, including the initial zero-fault process snapshot.
 - Remove duplicate mobile/signing job declarations from the CI workflow and standardize iOS PKCS#12 secret names across CI and release workflows.

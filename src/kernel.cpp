@@ -405,6 +405,9 @@ bool NexaKernel::scheduleOne() {
     const auto pid=it==ids.end()?ids.front():*it;
     cursor_=pid; currentPid_=pid;
     auto& proc=processes_.at(pid);
+    if(proc.info.dispatchCount<std::numeric_limits<std::uint64_t>::max())
+        ++proc.info.dispatchCount;
+    proc.info.maxReadyWaitTicks=std::max(proc.info.maxReadyWaitTicks,proc.readyWaitTicks);
     proc.info.state=ProcessState::Running;
     proc.readyWaitTicks=0;
     proc.yieldRequested=false;
@@ -414,6 +417,15 @@ bool NexaKernel::scheduleOne() {
             proc.machine.stepInstruction();
             ++proc.info.ticks;
             ++systemTicks_;
+            for(auto& [waitingPid,waiting]:processes_) {
+                if(waitingPid!=pid&&waiting.info.state==ProcessState::Ready) {
+                    if(waiting.readyWaitTicks<std::numeric_limits<std::uint64_t>::max())
+                        ++waiting.readyWaitTicks;
+                    if(waiting.info.totalReadyWaitTicks<std::numeric_limits<std::uint64_t>::max())
+                        ++waiting.info.totalReadyWaitTicks;
+                    waiting.info.maxReadyWaitTicks=std::max(waiting.info.maxReadyWaitTicks,waiting.readyWaitTicks);
+                }
+            }
             if(proc.info.instructionBudget!=0&&proc.info.ticks>=proc.info.instructionBudget) {
                 proc.machine.requestHalt();
                 proc.info.state=ProcessState::Halted;
@@ -423,10 +435,6 @@ bool NexaKernel::scheduleOne() {
                 releaseSharedAttachments(pid);
                 proc.inbox.clear();
                 break;
-            }
-            for(auto& [waitingPid,waiting]:processes_) {
-                if(waitingPid!=pid&&waiting.info.state==ProcessState::Ready&&waiting.readyWaitTicks<std::numeric_limits<std::uint64_t>::max())
-                    ++waiting.readyWaitTicks;
             }
             if(timerInterval_!=0&&systemTicks_%timerInterval_==0) {
                 ++timerInterrupts_;
