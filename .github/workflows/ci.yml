@@ -28,6 +28,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+      - name: Validate Android Gradle toolchain compatibility
+        if: runner.os == 'Linux'
+        run: python3 .github/scripts/validate_android_toolchain.py
       - name: Test Android Gradle retry helper
         if: runner.os == 'Linux'
         run: bash tests/gradle_retry_helper_tests.sh
