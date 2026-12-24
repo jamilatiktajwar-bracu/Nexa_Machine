@@ -36,6 +36,7 @@
 #include <cctype>
 #include <cstdint>
 #include <chrono>
+#include <cmath>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -53,6 +54,17 @@ void atomicReplaceFile(const std::filesystem::path& from,const std::filesystem::
 #else
  std::filesystem::rename(from,to);
 #endif
+}
+QString makeSparkline(const std::deque<double>& values,double fixedMaximum=0.0){
+ if(values.empty())return QStringLiteral("waiting for samples");
+ double maximum=fixedMaximum;
+ if(maximum<=0.0)maximum=*std::max_element(values.begin(),values.end());
+ QString result;result.reserve(static_cast<int>(values.size()));
+ for(double value:values){
+  const int level=maximum>0.0?std::clamp(static_cast<int>(std::round((value/maximum)*7.0)),0,7):0;
+  result.append(QChar(static_cast<ushort>(0x2581+level)));
+ }
+ return result;
 }
 }
 
@@ -78,7 +90,7 @@ public:
   connect(pause,&QPushButton::clicked,this,[this]{try{controlPause();}catch(const std::exception&e){error(e.what());}});
   connect(resume,&QPushButton::clicked,this,[this]{try{manager_.resume(id_);autoRun_=true;timer_.start();status_->setText("Resumed");}catch(const std::exception&e){error(e.what());}});
   connect(step,&QPushButton::clicked,this,[this]{try{if(!loaded_){manager_.loadAssembly(id_,editor_->toPlainText().toStdString());loaded_=true;}std::ostringstream capture;auto*old=std::cout.rdbuf(capture.rdbuf());try{manager_.step(id_);}catch(...){std::cout.rdbuf(old);throw;}std::cout.rdbuf(old);if(!capture.str().empty())output_->append(QString::fromStdString(capture.str()));refresh();}catch(const std::exception&e){error(e.what());}});
-  connect(reset,&QPushButton::clicked,this,[this]{try{autoRun_=false;timer_.stop();manager_.reset(id_);loaded_=true;output_->clear();refresh();status_->setText("Reset");}catch(const std::exception&e){error(e.what());}});
+  connect(reset,&QPushButton::clicked,this,[this]{try{controlReset();}catch(const std::exception&e){error(e.what());}});
   connect(stop,&QPushButton::clicked,this,[this]{try{autoRun_=false;timer_.stop();manager_.stop(id_);refresh();status_->setText("Stopped — reset before restarting");}catch(const std::exception&e){error(e.what());}});
   connect(attach,&QPushButton::clicked,this,[this]{attachDisk();});connect(detach,&QPushButton::clicked,this,[this]{detachDisk();});connect(flush,&QPushButton::clicked,this,[this]{enqueue([this]{for(auto&[id,d]:disks_)d.disk->flush();status_->setText("All attached disks flushed");});});
   connect(statusDisk,&QPushButton::clicked,this,[this]{refreshDisks();QMessageBox::information(this,"Device status",QString("%1 disk device(s) attached. Queued host tasks: %2, guest disk requests: %3").arg(disks_.size()).arg(ioQueue_.size()).arg(guestDiskQueue_.size()));});
@@ -102,6 +114,43 @@ public:
  }
  std::size_t attachedDiskCount() const noexcept { return disks_.size(); }
  std::size_t attachedDiskCapacityBytes() const noexcept { std::size_t total=0;for(const auto&[device,disk]:disks_)total+=disk.disk->size();return total; }
+ void samplePerformance(){
+  const auto now=std::chrono::steady_clock::now();
+  const auto instructions=manager_.info(id_).instructions;
+  const auto&vm=manager_.machine(id_);
+  std::size_t nonZero=0;
+  const auto scanBytes=std::min<std::size_t>(vm.ramSize(),65536);
+  for(std::size_t address=0;address<scanBytes;++address)
+   if(vm.readMemory(static_cast<std::uint16_t>(address))!=0)++nonZero;
+  currentNonZeroRamBytes_=nonZero;
+  const double ramPercent=vm.ramSize()?100.0*static_cast<double>(nonZero)/static_cast<double>(vm.ramSize()):0.0;
+  if(!performanceInitialized_){
+   performanceInitialized_=true;lastPerformanceSample_=now;lastPerformanceInstructions_=instructions;
+   ramContentHistory_.push_back(ramPercent);return;
+  }
+  const double elapsed=std::chrono::duration<double>(now-lastPerformanceSample_).count();
+  if(elapsed<0.45)return;
+  if(instructions<lastPerformanceInstructions_){
+   guestInstructionsPerSecond_=0.0;peakGuestInstructionsPerSecond_=0.0;
+   guestRateHistory_.clear();ramContentHistory_.clear();
+  }else{
+   guestInstructionsPerSecond_=static_cast<double>(instructions-lastPerformanceInstructions_)/elapsed;
+  }
+  peakGuestInstructionsPerSecond_=std::max(peakGuestInstructionsPerSecond_,guestInstructionsPerSecond_);
+  guestRateHistory_.push_back(guestInstructionsPerSecond_);
+  ramContentHistory_.push_back(ramPercent);
+  while(guestRateHistory_.size()>60)guestRateHistory_.pop_front();
+  while(ramContentHistory_.size()>60)ramContentHistory_.pop_front();
+  lastPerformanceSample_=now;lastPerformanceInstructions_=instructions;
+ }
+ double guestInstructionsPerSecond()const noexcept{return guestInstructionsPerSecond_;}
+ double peakGuestInstructionsPerSecond()const noexcept{return peakGuestInstructionsPerSecond_;}
+ std::size_t nonZeroRamContentBytes()const noexcept{return currentNonZeroRamBytes_;}
+ QString guestRateTrend()const{return makeSparkline(guestRateHistory_);}
+ QString ramContentTrend()const{return makeSparkline(ramContentHistory_,100.0);}
+ QString faultDetail()const{
+  return lastFault_.empty()?QStringLiteral("No exception message was captured for this fault."):QString::fromStdString(lastFault_);
+ }
  void controlStart() {
   if(!loaded_){manager_.loadAssembly(id_,editor_->toPlainText().toStdString());loaded_=true;}
   const auto state=manager_.info(id_).state;
@@ -120,13 +169,20 @@ public:
   autoRun_=false;timer_.stop();manager_.stop(id_);refresh();status_->setText("Stopped — reset before restarting");
  }
  void controlReset() {
-  autoRun_=false;timer_.stop();manager_.reset(id_);output_->clear();refresh();status_->setText("Reset");
+  autoRun_=false;timer_.stop();manager_.reset(id_);lastFault_.clear();resetPerformanceHistory();
+  output_->clear();refresh();status_->setText("Reset");
+ }
+ void resetPerformanceHistory(){
+  guestInstructionsPerSecond_=0.0;peakGuestInstructionsPerSecond_=0.0;currentNonZeroRamBytes_=0;
+  guestRateHistory_.clear();ramContentHistory_.clear();
+  lastPerformanceInstructions_=manager_.info(id_).instructions;
+  lastPerformanceSample_=std::chrono::steady_clock::now();performanceInitialized_=true;
  }
 private:
  std::filesystem::path sessionDirectory()const{auto safe=name_;safe.replace(QChar('/'),QChar('_'));safe.replace(QChar('\\'),QChar('_'));return WorkspacePaths::discover().root/"sessions"/safe.toStdString();}
  void restoreSession(){try{auto dir=sessionDirectory();std::filesystem::path generation;auto valid=[&](const std::filesystem::path&candidate){try{std::ifstream m(candidate/"manifest.txt");std::string magic,kind;int version=0;m>>magic>>version;if(!m||magic!="NEXA_SESSION"||version!=1)return false;std::map<std::string,std::pair<uintmax_t,uint64_t>>expected;while(m>>kind){if(kind!="FILE")return false;std::string name;uintmax_t size;uint64_t hash;m>>std::quoted(name)>>size>>hash;if(!m||(name!="session.vm"&&name!="session.asm"&&name!="devices.txt")||expected.contains(name))return false;expected.emplace(name,std::make_pair(size,hash));}if(expected.size()!=3)return false;for(const auto&[name,meta]:expected){auto file=candidate/name;if(!std::filesystem::exists(file)||std::filesystem::file_size(file)!=meta.first||fileChecksum(file)!=meta.second)return false;}return true;}catch(...){return false;}};std::ifstream pointer(dir/"CURRENT");std::string current;if(pointer>>current&&current.rfind("generation-",0)==0){auto candidate=dir/current;if(valid(candidate))generation=candidate;}if(std::filesystem::exists(dir)){std::vector<std::filesystem::path>candidates;for(const auto&e:std::filesystem::directory_iterator(dir))if(e.is_directory()&&e.path().filename().string().rfind("generation-",0)==0)candidates.push_back(e.path());std::sort(candidates.rbegin(),candidates.rend());for(const auto&candidate:candidates)if(valid(candidate)){generation=candidate;break;}}if(!generation.empty()){manager_.loadSnapshot(id_,(generation/"session.vm").string());loaded_=true;std::ifstream source(generation/"session.asm");std::ostringstream sourceText;sourceText<<source.rdbuf();editor_->setPlainText(QString::fromStdString(sourceText.str()));std::ifstream devices(generation/"devices.txt");uint32_t device;std::size_t capacity;std::string path;while(devices>>device>>capacity>>std::quoted(path)){if(!std::filesystem::exists(path))continue;auto disk=std::make_unique<VirtualDisk>(path,capacity);disk->load();disks_.emplace(device,DiskEntry{std::move(disk),QString::fromStdString(path)});}status_->setText("Session recovered from verified generation");}else{auto state=dir/"session.vm";if(std::filesystem::exists(state)){manager_.loadSnapshot(id_,state.string());loaded_=true;}auto source=dir/"session.asm";if(std::filesystem::exists(source)){std::ifstream in(source);std::ostringstream text;text<<in.rdbuf();editor_->setPlainText(QString::fromStdString(text.str()));}auto devices=dir/"devices.txt";if(std::filesystem::exists(devices)){std::ifstream in(devices);uint32_t device;std::size_t capacity;std::string path;while(in>>device>>capacity>>std::quoted(path)){if(!std::filesystem::exists(path))continue;auto disk=std::make_unique<VirtualDisk>(path,capacity);disk->load();disks_.emplace(device,DiskEntry{std::move(disk),QString::fromStdString(path)});}}status_->setText("Session restored from legacy workspace");}refreshDisks();refresh();}catch(const std::exception&e){status_->setText(QString("Session recovery warning: %1").arg(e.what()));}}
  void persistSession(){for(auto&[id,d]:disks_)d.disk->flush();auto dir=sessionDirectory();std::filesystem::create_directories(dir);auto stamp=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();std::string name="generation-"+std::to_string(stamp);auto staging=dir/(name+".tmp");auto generation=dir/name;std::filesystem::create_directories(staging);try{manager_.saveSnapshot(id_,(staging/"session.vm").string());{std::ofstream out(staging/"session.asm",std::ios::binary|std::ios::trunc);out<<editor_->toPlainText().toStdString();out.flush();if(!out)throw std::runtime_error("Cannot persist session source");}{std::ofstream out(staging/"devices.txt",std::ios::trunc);for(const auto&[device,d]:disks_)out<<device<<" "<<d.disk->size()<<" "<<std::quoted(d.path.toStdString())<<"\n";out.flush();if(!out)throw std::runtime_error("Cannot persist session device registry");}{std::ofstream m(staging/"manifest.txt",std::ios::trunc);m<<"NEXA_SESSION 1\n";for(const auto*fileName:{"session.vm","session.asm","devices.txt"}){auto file=staging/fileName;m<<"FILE "<<std::quoted(std::string(fileName))<<" "<<std::filesystem::file_size(file)<<" "<<fileChecksum(file)<<"\n";}m.flush();if(!m)throw std::runtime_error("Cannot persist session manifest");}std::filesystem::rename(staging,generation);auto temp=dir/"CURRENT.tmp";{std::ofstream pointer(temp,std::ios::trunc);pointer<<name<<"\n";pointer.flush();if(!pointer)throw std::runtime_error("Cannot write session generation pointer");}atomicReplaceFile(temp,dir/"CURRENT");}catch(...){std::error_code ignored;std::filesystem::remove_all(staging,ignored);throw;}}
- void error(const std::string&s){status_->setText("Error");QMessageBox::warning(this,"Nexa session",QString::fromStdString(s));}
+ void error(const std::string&s){lastFault_=s;status_->setText("Error");QMessageBox::warning(this,"Nexa session",QString::fromStdString(s));}
  void enqueue(std::function<void()> task){ioQueue_.push_back(std::move(task));if(!timer_.isActive())timer_.start();}
  void submitGuestDiskRequest(){bool ok=false;int descriptor=QInputDialog::getInt(this,"Guest disk request","11-byte descriptor address:",0,0,65525,1,&ok);if(!ok)return;int vector=QInputDialog::getInt(this,"Guest disk request","Completion interrupt vector:",9,0,255,1,&ok);if(!ok)return;int handler=QInputDialog::getInt(this,"Guest disk request","Guest interrupt handler PC:",0,0,65535,1,&ok);if(!ok)return;try{auto&vm=manager_.machine(id_);vm.setInterruptVector(static_cast<uint8_t>(vector),static_cast<uint16_t>(handler));auto request=guestDiskQueue_.submit(vm,0,static_cast<uint16_t>(descriptor),static_cast<uint8_t>(vector));status_->setText(QString("Guest disk request %1 queued").arg(request.requestId));if(!timer_.isActive())timer_.start();}catch(const std::exception&e){error(e.what());}}
  void processGuestDiskRequest(){auto pending=guestDiskQueue_.pop();if(!pending)return;const auto&r=*pending;auto&vm=manager_.machine(id_);auto it=disks_.find(r.device);if(it==disks_.end())throw std::runtime_error("Guest request references an unattached disk");auto&disk=*it->second.disk;if(r.sector>=disk.size()/512)throw std::out_of_range("Guest disk sector outside image");if(r.write){std::vector<uint8_t>data(512);for(std::size_t i=0;i<512;++i)data[i]=vm.readMemory(static_cast<uint16_t>(r.buffer+i));disk.write(static_cast<std::size_t>(r.sector)*512,data);}else{auto data=disk.read(static_cast<std::size_t>(r.sector)*512,512);for(std::size_t i=0;i<512;++i)vm.writeMemory(static_cast<uint16_t>(r.buffer+i),data[i]);}vm.triggerInterrupt(r.interruptVector);status_->setText(QString("Guest disk request %1 completed").arg(r.requestId));}
@@ -136,7 +192,12 @@ private:
  void snapshot(bool save){QString base=QFileDialog::getExistingDirectory(this,save?"Snapshot destination":"Snapshot directory");if(base.isEmpty())return;QString safeName=name_;safeName.replace('/','_');const QString stem=QDir(base).filePath(safeName);enqueue([this,stem,save]{const auto bundle=std::filesystem::path(stem.toStdString());const auto vmFile=std::filesystem::path((stem+".vm").toStdString());const auto manifest=bundle/"manifest.txt";const auto rollback=bundle.string()+".rollback";try{if(save){for(const auto&[id,d]:disks_)d.disk->flush();manager_.saveSnapshot(id_,vmFile.string());std::filesystem::create_directories(bundle);for(const auto&[id,d]:disks_)std::filesystem::copy_file(d.path.toStdString(),bundle/("device-"+std::to_string(id)+".disk"),std::filesystem::copy_options::overwrite_existing);std::ofstream out(manifest,std::ios::trunc);if(!out)throw std::runtime_error("Cannot create snapshot manifest");out<<"NEXA_BUNDLE 1\nVM "<<std::filesystem::file_size(vmFile)<<" "<<fileChecksum(vmFile)<<"\n";for(const auto&[id,d]:disks_){auto path=bundle/("device-"+std::to_string(id)+".disk");out<<"DISK "<<id<<" "<<std::filesystem::file_size(path)<<" "<<fileChecksum(path)<<"\n";}out.close();if(!out)throw std::runtime_error("Failed writing snapshot manifest");}else{std::ifstream in(manifest);std::string magic;int version=0;in>>magic>>version;if(!in||magic!="NEXA_BUNDLE"||version!=1)throw std::runtime_error("Invalid or unsupported snapshot manifest");std::map<uint32_t,std::pair<uintmax_t,uint64_t>> expected;std::string kind;uintmax_t vmSize=0;uint64_t vmHash=0;in>>kind>>vmSize>>vmHash;if(!in||kind!="VM"||!std::filesystem::exists(vmFile)||std::filesystem::file_size(vmFile)!=vmSize||fileChecksum(vmFile)!=vmHash)throw std::runtime_error("VM snapshot checksum or size mismatch");while(in>>kind){if(kind!="DISK")throw std::runtime_error("Unknown snapshot manifest record");uint32_t device;uintmax_t size;uint64_t hash;in>>device>>size>>hash;if(!in||expected.contains(device))throw std::runtime_error("Invalid disk manifest record");expected.emplace(device,std::make_pair(size,hash));}if(expected.size()!=disks_.size())throw std::runtime_error("Attached disk set does not match snapshot");for(const auto&[id,d]:disks_){auto it=expected.find(id);auto path=bundle/("device-"+std::to_string(id)+".disk");if(it==expected.end()||!std::filesystem::exists(path)||std::filesystem::file_size(path)!=it->second.first||fileChecksum(path)!=it->second.second)throw std::runtime_error("Disk snapshot checksum or size mismatch for device "+std::to_string(id));}std::filesystem::remove_all(rollback);std::filesystem::create_directories(rollback);auto rollbackVm=std::filesystem::path(rollback)/"current.vm";manager_.saveSnapshot(id_,rollbackVm.string());for(const auto&[id,d]:disks_)std::filesystem::copy_file(d.path.toStdString(),std::filesystem::path(rollback)/("device-"+std::to_string(id)+".disk"),std::filesystem::copy_options::overwrite_existing);try{for(auto&[id,d]:disks_){auto source=bundle/("device-"+std::to_string(id)+".disk");std::filesystem::copy_file(source,d.path.toStdString(),std::filesystem::copy_options::overwrite_existing);d.disk->load();}manager_.loadSnapshot(id_,vmFile.string());loaded_=true;refresh();}catch(...){for(auto&[id,d]:disks_){auto backup=std::filesystem::path(rollback)/("device-"+std::to_string(id)+".disk");std::filesystem::copy_file(backup,d.path.toStdString(),std::filesystem::copy_options::overwrite_existing);d.disk->load();}manager_.loadSnapshot(id_,rollbackVm.string());throw;}std::filesystem::remove_all(rollback);}status_->setText(save?"VM + disk snapshot saved and verified":"VM + disk snapshot restored with checksum validation");}catch(const std::exception&e){error(e.what());}});}
  void tick(){try{if(!ioQueue_.empty()){auto task=std::move(ioQueue_.front());ioQueue_.pop_front();task();}else if(!guestDiskQueue_.empty()){try{processGuestDiskRequest();}catch(const std::exception&e){status_->setText(QString("Guest disk request failed: %1").arg(e.what()));}}if(autoRun_){auto info=manager_.info(id_);if(info.state==SessionState::Paused)manager_.resume(id_);std::ostringstream capture;auto*old=std::cout.rdbuf(capture.rdbuf());try{manager_.run(id_,1);}catch(...){std::cout.rdbuf(old);throw;}std::cout.rdbuf(old);auto produced=capture.str();if(!produced.empty())output_->append(QString::fromStdString(produced));refresh();if(manager_.info(id_).state==SessionState::Halted){autoRun_=false;status_->setText("Halted");}else if(manager_.machine(id_).hasBreakpoint(manager_.info(id_).pc)){autoRun_=false;status_->setText(QString("Breakpoint at %1").arg(manager_.info(id_).pc));}}if(ioQueue_.empty()&&guestDiskQueue_.empty()&&!autoRun_)timer_.stop();}catch(const std::exception&e){autoRun_=false;timer_.stop();error(e.what());}}
  void refresh(){const auto&vm=manager_.machine(id_);QString text;for(std::size_t a=0;a<std::min<std::size_t>(128,vm.ramSize());a+=16){text+=QString("%1: ").arg(a,4,16,QChar('0'));for(std::size_t j=0;j<16&&a+j<vm.ramSize();++j)text+=QString("%1 ").arg(vm.readMemory(static_cast<uint16_t>(a+j)),2,16,QChar('0'));text+='\n';}memory_->setPlainText(text.toUpper());status_->setText(QString("PC=%1  A=%2  B=%3  Instructions=%4").arg(vm.programCounter()).arg(vm.accumulator()).arg(vm.secondRegister()).arg(vm.instructionsExecuted()));}
- SessionManager manager_;QString name_;std::string id_;QTimer timer_,persistenceTimer_;QPlainTextEdit*editor_{};QTextEdit*output_{};QTextEdit*memory_{};QLabel*status_{};QTableWidget*diskTable_{};std::map<uint32_t,DiskEntry>disks_;std::deque<std::function<void()>>ioQueue_;GuestDiskQueue guestDiskQueue_;bool loaded_{false},autoRun_{false};
+ SessionManager manager_;QString name_;std::string id_;QTimer timer_,persistenceTimer_;QPlainTextEdit*editor_{};QTextEdit*output_{};QTextEdit*memory_{};QLabel*status_{};QTableWidget*diskTable_{};std::map<uint32_t,DiskEntry>disks_;std::deque<std::function<void()>>ioQueue_;GuestDiskQueue guestDiskQueue_;bool loaded_{false},autoRun_{false},performanceInitialized_{false};
+ std::chrono::steady_clock::time_point lastPerformanceSample_{};
+ std::size_t lastPerformanceInstructions_{0},currentNonZeroRamBytes_{0};
+ double guestInstructionsPerSecond_{0.0},peakGuestInstructionsPerSecond_{0.0};
+ std::deque<double> guestRateHistory_,ramContentHistory_;
+ std::string lastFault_;
 };
 }
 SessionWorkspace::SessionWorkspace(QWidget*parent):QWidget(parent){
@@ -145,16 +206,21 @@ SessionWorkspace::SessionWorkspace(QWidget*parent):QWidget(parent){
  bar->addWidget(add);bar->addWidget(remove);bar->addStretch();layout->addLayout(bar);
 
  auto*center=new QGroupBox("VM control center");auto*centerLayout=new QVBoxLayout(center);
- auto*summary=new QLabel("No VM sessions");auto*alert=new QLabel;
- centerLayout->addWidget(summary);centerLayout->addWidget(alert);
- auto*overview=new QTableWidget(0,7);
- overview->setHorizontalHeaderLabels({"VM session","State","PC","Instructions","RAM capacity","Disk devices","Disk capacity"});
+ auto*summary=new QLabel("No VM sessions");auto*alert=new QLabel;auto*faultDetails=new QLabel;
+ faultDetails->setWordWrap(true);faultDetails->setTextInteractionFlags(Qt::TextSelectableByMouse);
+ auto*performanceSummary=new QLabel("Select a VM session to inspect its performance.");auto*performanceTrend=new QLabel;
+ performanceTrend->setTextInteractionFlags(Qt::TextSelectableByMouse);
+ performanceTrend->setStyleSheet("font-family: monospace;");
+ centerLayout->addWidget(summary);centerLayout->addWidget(alert);centerLayout->addWidget(faultDetails);
+ centerLayout->addWidget(performanceSummary);centerLayout->addWidget(performanceTrend);
+ auto*overview=new QTableWidget(0,10);
+ overview->setHorizontalHeaderLabels({"VM session","State","PC","Instructions","Guest IPS","Peak IPS","Non-zero RAM","RAM capacity","Disk devices","Disk capacity"});
  overview->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
  overview->verticalHeader()->setVisible(false);
  overview->setSelectionBehavior(QAbstractItemView::SelectRows);
  overview->setSelectionMode(QAbstractItemView::SingleSelection);
  overview->setEditTriggers(QAbstractItemView::NoEditTriggers);
- overview->setMinimumHeight(125);overview->setMaximumHeight(205);
+ overview->setMinimumHeight(145);overview->setMaximumHeight(230);
  centerLayout->addWidget(overview);
  auto*actions=new QHBoxLayout;
  auto*startButton=new QPushButton("Start / Resume");
@@ -170,11 +236,13 @@ SessionWorkspace::SessionWorkspace(QWidget*parent):QWidget(parent){
   return nullptr;
  };
  auto refreshOverview=std::make_shared<std::function<void()>>();
- *refreshOverview=[tabs,overview,summary,alert]{
+ *refreshOverview=[tabs,overview,summary,alert,faultDetails,performanceSummary,performanceTrend]{
   int running=0,paused=0,halted=0,faulted=0,stopped=0;std::size_t totalRam=0,totalDisk=0;
+  QStringList faultLines;
   overview->setRowCount(tabs->count());
   for(int row=0;row<tabs->count();++row){
    auto*page=static_cast<SessionPage*>(tabs->widget(row));
+   page->samplePerformance();
    const auto info=page->overviewInfo();
    QString state;
    switch(info.state){
@@ -183,22 +251,45 @@ SessionWorkspace::SessionWorkspace(QWidget*parent):QWidget(parent){
     case SessionState::Paused:state="Paused";++paused;break;
     case SessionState::Stopped:state="Stopped";++stopped;break;
     case SessionState::Halted:state="Halted";++halted;break;
-    case SessionState::Faulted:state="Faulted";++faulted;break;
+    case SessionState::Faulted:state="Faulted";++faulted;faultLines<<QString("%1: %2").arg(page->displayName()).arg(page->faultDetail());break;
    }
    totalRam+=info.ramBytes;totalDisk+=page->attachedDiskCapacityBytes();
    const QString values[]={page->displayName(),state,QString::number(info.pc),QString::number(info.instructions),
+    QString::number(page->guestInstructionsPerSecond(),'f',1),
+    QString::number(page->peakGuestInstructionsPerSecond(),'f',1),
+    QString("%1 B").arg(page->nonZeroRamContentBytes()),
     QString::number(static_cast<double>(info.ramBytes)/1024.0,'f',1)+" KiB",
     QString::number(page->attachedDiskCount()),
     QString::number(static_cast<double>(page->attachedDiskCapacityBytes())/(1024.0*1024.0),'f',1)+" MiB"};
-   for(int col=0;col<7;++col)overview->setItem(row,col,new QTableWidgetItem(values[col]));
+   for(int col=0;col<10;++col)overview->setItem(row,col,new QTableWidgetItem(values[col]));
   }
   summary->setText(QString("%1 session(s)  |  %2 running  |  %3 paused  |  %4 halted  |  %5 stopped  |  RAM capacity %6 KiB  |  disk capacity %7 MiB")
    .arg(tabs->count()).arg(running).arg(paused).arg(halted).arg(stopped)
    .arg(QString::number(static_cast<double>(totalRam)/1024.0,'f',1))
    .arg(QString::number(static_cast<double>(totalDisk)/(1024.0*1024.0),'f',1)));
-  if(faulted>0){alert->setText(QString("FAULT ALERT: %1 VM session(s) faulted. Select a session and inspect its console before resetting.").arg(faulted));alert->setStyleSheet("color: #b00020; font-weight: bold;");}
-  else{alert->clear();alert->setStyleSheet(QString());}
-  if(tabs->currentIndex()>=0)overview->setCurrentCell(tabs->currentIndex(),0);
+  if(faulted>0){
+   alert->setText(QString("FAULT ALERT: %1 VM session(s) faulted. Inspect the details below before resetting.").arg(faulted));
+   alert->setStyleSheet("color: #b00020; font-weight: bold;");
+   faultDetails->setText("Fault details:\\n"+faultLines.join("\\n"));
+  }else{
+   alert->clear();alert->setStyleSheet(QString());faultDetails->clear();
+  }
+  if(tabs->currentIndex()>=0){
+   overview->setCurrentCell(tabs->currentIndex(),0);
+   auto*selected=static_cast<SessionPage*>(tabs->widget(tabs->currentIndex()));
+   const auto selectedInfo=selected->overviewInfo();
+   const double ramPercent=selectedInfo.ramBytes?100.0*static_cast<double>(selected->nonZeroRamContentBytes())/static_cast<double>(selectedInfo.ramBytes):0.0;
+   performanceSummary->setText(QString("%1  |  Guest throughput: %2 instructions/s  |  Peak: %3 instructions/s  |  Non-zero RAM content: %4 / %5 bytes (%6%)")
+    .arg(selected->displayName())
+    .arg(QString::number(selected->guestInstructionsPerSecond(),'f',1))
+    .arg(QString::number(selected->peakGuestInstructionsPerSecond(),'f',1))
+    .arg(selected->nonZeroRamContentBytes()).arg(selectedInfo.ramBytes)
+    .arg(QString::number(ramPercent,'f',1)));
+   performanceTrend->setText(QString("Guest instruction throughput history  (oldest → newest): %1\\nNon-zero RAM content history  (percent of RAM capacity; not allocator usage): %2")
+    .arg(selected->guestRateTrend()).arg(selected->ramContentTrend()));
+  }else{
+   performanceSummary->setText("No VM session selected.");performanceTrend->clear();
+  }
  };
  auto invokeSelected=[this,overview,findPage,refreshOverview](auto action){
   const int row=overview->currentRow();

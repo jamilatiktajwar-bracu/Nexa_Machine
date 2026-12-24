@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.36.0] - 2026-12-24
+- Added per-session guest instruction throughput sampling with a bounded recent-history trend and peak rate.
+- Added non-zero RAM-content history and live non-zero-byte indicators, explicitly distinguished from allocator usage.
+- Surfaced captured exception details for faulted VM sessions in the shared control center.
+
 ## [2.35.0] - 2026-12-24
 - Added a live Qt multi-session VM control center with per-session start/resume, pause, stop, and reset actions.
 - Added an automatically refreshed session overview comparing program counters, instruction counts, RAM capacity, attached disk count, and disk capacity.

@@ -37,3 +37,10 @@ See [platform architecture and mobile roadmap](PLATFORM_ARCHITECTURE.md) for the
 The Multi-session workspace includes a shared overview above the VM tabs. It refreshes automatically and reports each session's lifecycle state, program counter, executed instruction count, configured RAM capacity, attached disk count, and total attached disk capacity. Aggregate capacity totals help compare sessions; they are configured capacities, not live memory-allocation or disk-usage measurements.
 
 Select a row to activate its VM tab, then use **Start / Resume**, **Pause**, **Stop**, or **Reset** to control that session. Faulted sessions trigger a visible workspace alert; inspect the selected session's console before resetting it. Existing per-tab controls remain available.
+
+
+## Performance and fault diagnostics
+
+The VM control center samples each session approximately twice per second and keeps the latest 60 samples in memory. It reports current and peak guest instructions per second, a recent throughput sparkline, current non-zero RAM-content bytes, and a RAM-content percentage trend. Guest instruction throughput measures simulated guest instructions, not host CPU utilization. Non-zero RAM content describes bytes whose current value is non-zero; it is not allocator usage, resident pages, or free memory. These short histories are in-memory dashboard telemetry and are not persisted with VM snapshots.
+
+When execution faults, the control center retains and displays the exception text captured by the session UI, alongside the affected session name. Inspect the error before resetting the VM; resetting clears the last fault detail and starts a fresh performance history.
